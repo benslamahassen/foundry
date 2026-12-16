@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "foundry",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 },
+  },
+  "routes": [{ "pattern": "foundry.codebyben.dev", "custom_domain": true }],
+  "assets": {
+    "directory": "apps/worker/public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+  },
+  // database_id is intentionally absent. Local dev provisions a local database.
+  // scripts/setup-cloudflare.sh creates the remote database and records its id here.
+  // `wrangler deploy` can also provision it; commit the id afterwards so later deploys
+  // bind the same database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "foundry",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "RUNS", "class_name": "RunActor" },
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RunActor", "RateLimiter"] }],
+}

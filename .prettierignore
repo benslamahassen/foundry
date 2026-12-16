@@ -1,0 +1,6 @@
+dist
+node_modules
+.wrangler
+coverage
+pnpm-lock.yaml
+apps/worker/worker-configuration.d.ts

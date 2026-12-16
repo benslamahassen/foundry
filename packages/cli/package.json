@@ -1,0 +1,28 @@
+{
+  "name": "foundry",
+  "version": "0.1.0",
+  "description": "Turn a markdown spec into a task graph, parallel agent work, verification, and a patch.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "foundry": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benslamahassen/foundry.git",
+    "directory": "packages/cli"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@foundry/core": "workspace:*"
+  }
+}

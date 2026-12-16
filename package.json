@@ -1,0 +1,38 @@
+{
+  "name": "foundry-repo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "build": "pnpm --filter @foundry/core build && pnpm --filter foundry build",
+    "typecheck": "pnpm --filter @foundry/core build && pnpm --filter @foundry/core --filter foundry --filter @foundry/worker typecheck",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev": "pnpm build && wrangler d1 migrations apply foundry --local && wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply foundry --local",
+    "deploy": "pnpm build && wrangler deploy",
+    "foundry": "node packages/cli/dist/cli.js"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.19.3",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.7.4",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.1",
+    "vitest": "^4.0.15",
+    "wrangler": "^4.54.0"
+  }
+}
