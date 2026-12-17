@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, URL } from 'node:url';
 
 // A closed schema for this single example. No paths or operations come from the input.
 export function validateRejectedWorkflow(value) {
