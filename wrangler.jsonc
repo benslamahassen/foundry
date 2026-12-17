@@ -25,6 +25,7 @@
     {
       "binding": "DB",
       "database_name": "foundry",
+      "database_id": "42da3fe8-d71f-4de4-9c59-22fc0d2f4123",
       "migrations_dir": "migrations",
     },
   ],
