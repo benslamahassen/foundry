@@ -21,6 +21,7 @@ export const DEMO_ERRORS: Record<string, string> = {
   rate_limited: 'Too many runs from this network. Try again in a little while.',
   unavailable: 'Foundry could not start that run. Try again in a moment.',
   rejected: 'The spec was rejected. Check the format and try again.',
+  forbidden: 'The public demo only runs the greeting fixture.',
   cycle: 'The task graph has a cycle.',
   scope_overlap: 'Two tasks share a scope and need a dependency between them.',
   bad_path: 'A path in the spec is not allowed.',
@@ -46,17 +47,17 @@ export function renderHome(input: { runs: RunListItem[] | null; error: string | 
               `<li><a href="/runs/${escapeHtml(run.id)}"><span class="${statusClass(run.status)}">${escapeHtml(run.status)}</span><span>${escapeHtml(run.title)}</span></a></li>`,
           )
           .join('')}</ul>`
-      : '<p class="empty">No runs yet. The demo is the shortest way to see one.</p>';
+      : '<p class="empty">No fixture runs yet.</p>';
   return layout({
     title: 'Foundry',
     body: `<main>
       <section class="hero">
         <p class="kicker">software factory</p>
         <h1>A spec goes in. A verified patch comes out.</h1>
-        <p class="lede">Foundry turns a markdown feature spec into a task graph, runs those tasks on pluggable coding agents, and gates the result before it calls the patch ready.</p>
+        <p class="lede">Deterministic mock; the hosted demo does not run test commands or open a PR.</p>
         <div class="actions">
-          <a class="button" href="/demo">Run the demo</a>
-          <a class="button ghost" href="/runs">View runs</a>
+          <a class="button" href="/demo">Run the greeting fixture</a>
+          <a class="button ghost" href="/runs">Fixture runs</a>
         </div>
       </section>
       <section class="grid">
@@ -76,7 +77,7 @@ export function renderHome(input: { runs: RunListItem[] | null; error: string | 
       <section>
         <div class="section-head">
           <h2>Greeting spec</h2>
-          <p>The public demo uses this spec and the deterministic mock provider. No API key is involved.</p>
+          <p>The public pages run and list this fixture only. Free-form specs are not accepted here.</p>
         </div>
         <div class="panel">${graph}</div>
       </section>
@@ -94,14 +95,13 @@ export function renderDemo(errorCode: string | null): string {
     title: 'Demo · Foundry',
     body: `<main class="narrow">
       <p class="kicker">demo</p>
-      <h1>Run a spec</h1>
-      <p class="lede">This site always uses the mock provider. Specs and patches are stored and visible to anyone with the run link. Do not submit secrets.</p>
+      <h1>Greeting fixture</h1>
+      <p class="lede">Deterministic mock; the hosted demo does not run test commands or open a PR. This form does not accept a spec. It runs the greeting fixture below, and the public run list shows only that fixture.</p>
       ${message ? `<p class="banner" role="alert">${escapeHtml(message)}</p>` : ''}
+      <pre class="code">${escapeHtml(SAMPLE_SPEC)}</pre>
       <form method="post" action="/demo">
-        <label for="spec">Spec</label>
-        <textarea id="spec" name="spec" required maxlength="24000" spellcheck="false">${escapeHtml(SAMPLE_SPEC)}</textarea>
         <div class="actions">
-          <button class="button" type="submit">Start run</button>
+          <button class="button" type="submit">Run the greeting fixture</button>
           <a class="button ghost" href="/">Cancel</a>
         </div>
       </form>
@@ -122,12 +122,13 @@ export function renderRuns(input: { runs: RunListItem[] | null; error: string | 
             </a></li>`,
           )
           .join('')}</ul>`
-      : '<p class="empty">No runs yet.</p>';
+      : '<p class="empty">No fixture runs yet.</p>';
   return layout({
     title: 'Runs · Foundry',
     robots: 'noindex',
     body: `<main>
-      <div class="section-head"><h1>Runs</h1><a class="button" href="/demo">New run</a></div>
+      <div class="section-head"><h1>Fixture runs</h1><a class="button" href="/demo">Run the fixture</a></div>
+      <p class="lede">This list is the greeting fixture only. Other specs are not stored on the public site.</p>
       ${body}
     </main>`,
   });

@@ -1,17 +1,18 @@
 import {
   errorMessage,
   FoundryError,
+  isFixtureSpec,
   isFoundryError,
   LIMITS,
   redact,
   type RunState,
 } from '@foundry/core';
+import { bearerAuthorized, publicDemoSpec, publiclyVisible } from './access.js';
 import { RunActor } from './actor.js';
 import {
   clientHash,
   html,
   json,
-  parseFormSpec,
   parseSpecBody,
   readLimited,
   redirect,
@@ -28,7 +29,20 @@ import {
   renderRuns,
   renderUnavailable,
 } from './pages.js';
-import { listRuns, readRun } from './store.js';
+import {
+  deleteNonFixture,
+  listRuns,
+  listUnclassified,
+  markFixture,
+  rawFromStoredState,
+  readRun,
+} from './store.js';
+
+declare global {
+  interface Env {
+    FOUNDRY_ACCESS_TOKEN?: string;
+  }
+}
 
 const BODY_LIMIT = 32_768;
 
@@ -57,6 +71,19 @@ export default {
       );
       return api ? json({ error: 'unavailable' }, 500) : page(renderUnavailable(), false, 500);
     }
+  },
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(
+      retain(env)
+        .then((result) => {
+          console.log(JSON.stringify({ event: 'retention', ...result }));
+        })
+        .catch((error: unknown) => {
+          console.error(
+            JSON.stringify({ event: 'retention_failed', message: redact(errorMessage(error)) }),
+          );
+        }),
+    );
   },
 } satisfies ExportedHandler<Env>;
 
@@ -92,6 +119,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === '/runs') return page(await runsPage(env), true);
   if (path === '/api/runs' && method === 'GET') return apiRuns(request, env);
   if (path === '/api/runs' && method === 'POST') return postRun(request, env);
+  if (path === '/api/admin/purge' && method === 'POST') return adminPurge(request, env);
 
   const runPage = path.match(/^\/runs\/([^/]+)$/);
   if (runPage?.[1]) return showRun(request, env, runPage[1], false);
@@ -110,7 +138,8 @@ async function home(env: Env): Promise<string> {
     );
     return renderHome({
       runs: null,
-      error: 'Run history is unavailable. Apply the D1 migration and try again.',
+      error:
+        'Run history is unavailable. Apply migrations/0002_fixture.sql, then run scripts/purge-non-fixture.sh.',
     });
   }
 }
@@ -124,7 +153,8 @@ async function runsPage(env: Env): Promise<string> {
     );
     return renderRuns({
       runs: null,
-      error: 'Run history is unavailable. Apply the D1 migration and try again.',
+      error:
+        'Run history is unavailable. Apply migrations/0002_fixture.sql, then run scripts/purge-non-fixture.sh.',
     });
   }
 }
@@ -138,7 +168,9 @@ async function postDemo(request: Request, env: Env): Promise<Response> {
   }
   try {
     assertType(request, 'application/x-www-form-urlencoded');
-    const markdown = parseFormSpec(await readLimited(request, BODY_LIMIT));
+    const markdown = publicDemoSpec(await readLimited(request, BODY_LIMIT));
+    if (!markdown)
+      throw new FoundryError('the public demo only runs the greeting fixture', 'forbidden');
     const id = await start(env, markdown);
     return redirect(`/runs/${id}`);
   } catch (error) {
@@ -152,12 +184,45 @@ async function postDemo(request: Request, env: Env): Promise<Response> {
 }
 
 async function postRun(request: Request, env: Env): Promise<Response> {
+  if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
   const limited = await gate(request, env, 'run');
   if (!limited.ok) return limited.response;
   assertType(request, 'application/json');
   const markdown = parseSpecBody(await readLimited(request, BODY_LIMIT));
   const id = await start(env, markdown);
   return json({ id, url: `/runs/${id}` }, 202);
+}
+
+async function adminPurge(request: Request, env: Env): Promise<Response> {
+  if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
+  const text = await readLimited(request, BODY_LIMIT);
+  let erased = 0;
+  if (text.trim()) {
+    assertType(request, 'application/json');
+    let value: unknown;
+    try {
+      value = JSON.parse(text) as unknown;
+    } catch {
+      throw new FoundryError('body must be JSON', 'bad_request');
+    }
+    const ids =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as { ids?: unknown }).ids
+        : undefined;
+    if (!Array.isArray(ids)) throw new FoundryError('body must be {"ids":["..."]}', 'bad_request');
+    for (const id of ids) {
+      if (typeof id !== 'string' || !RUN_ID.test(id)) {
+        throw new FoundryError('purge id is invalid', 'bad_request');
+      }
+      const snap = await env.RUNS.getByName(id).snapshot();
+      if (snap && isFixtureSpec(snap.spec.raw)) continue;
+      await env.RUNS.getByName(id).erase();
+      await deleteNonFixture(env.DB, id);
+      erased += 1;
+    }
+  }
+  const result = await retain(env);
+  return json({ ...result, erased });
 }
 
 async function apiRuns(request: Request, env: Env): Promise<Response> {
@@ -199,8 +264,38 @@ async function showRun(
   if (!loaded.ok)
     return asJson ? json({ error: 'unavailable' }, 503) : page(renderUnavailable(), true, 503);
   if (!loaded.state) return missing(asJson);
+  const allowed = publiclyVisible(loaded.state.spec.raw, await authorized(request, env));
+  if (!allowed) return missing(asJson);
   if (asJson) return json(loaded.state);
   return page(renderRun(loaded.state), true);
+}
+
+async function authorized(request: Request, env: Env): Promise<boolean> {
+  return bearerAuthorized(request.headers.get('authorization'), env.FOUNDRY_ACCESS_TOKEN);
+}
+
+async function retain(env: Env): Promise<{ kept: number; deleted: number }> {
+  const rows = await listUnclassified(env.DB);
+  let kept = 0;
+  let deleted = 0;
+  for (const row of rows) {
+    if (!RUN_ID.test(row.id)) continue;
+    if (isFixtureSpec(rawFromStoredState(row.stateJson))) {
+      await markFixture(env.DB, row.id);
+      kept += 1;
+      continue;
+    }
+    try {
+      await env.RUNS.getByName(row.id).erase();
+    } catch (error) {
+      console.error(
+        JSON.stringify({ event: 'erase_failed', message: redact(errorMessage(error)) }),
+      );
+    }
+    await deleteNonFixture(env.DB, row.id);
+    deleted += 1;
+  }
+  return { kept, deleted };
 }
 
 async function start(env: Env, markdown: string): Promise<string> {

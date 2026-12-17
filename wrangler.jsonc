@@ -17,10 +17,7 @@
     "binding": "ASSETS",
     "run_worker_first": true,
   },
-  // database_id is intentionally absent. Local dev provisions a local database.
-  // scripts/setup-cloudflare.sh creates the remote database and records its id here.
-  // `wrangler deploy` can also provision it; commit the id afterwards so later deploys
-  // bind the same database.
+  "triggers": { "crons": ["17 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

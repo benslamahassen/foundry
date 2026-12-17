@@ -83,19 +83,22 @@ Line LCS, capped at 500 lines per file. Headers are `--- a/path` / `+++ b/path` 
 
 ## Worker data
 
-`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, so a visitor watching a live run still sees the full patch. The D1 row is the history and the fallback.
+`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. The `fixture` column is 1 only when `spec.raw` is the greeting fixture. Public queries filter on that column. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, then refuses the response unless the caller is authorized or the spec is the fixture. A deleted D1 row does not make a leftover object public.
+
+Retention: non-fixture rows are not kept. The hourly cron promotes rows whose stored spec is the fixture and deletes the others, erasing those objects. `scripts/purge-non-fixture.sh` does the D1 half immediately. `POST /api/admin/purge` does both, and accepts `{"ids":[...]}` so objects can be erased after the rows are already gone.
 
 `RateLimiter` is one SQLite object per hashed address and bucket (`run` or `read`), not one global object. The raw address is not stored. Production limits: 6 run creates per hour and 120 reads per minute, keyed by `CF-Connecting-IP`, which Cloudflare sets and overwrites. Requests to a loopback host, and requests without that header, use a much higher limit so `wrangler dev` stays usable. Do not treat a missing header as an anonymity feature in production; the edge sets it and the public hostname is not loopback.
 
 Public endpoints:
 
-| Method | Path                               | Body                                              |
-| ------ | ---------------------------------- | ------------------------------------------------- |
-| `GET`  | `/`, `/demo`, `/runs`, `/runs/:id` | HTML                                              |
-| `POST` | `/demo`                            | `application/x-www-form-urlencoded`, field `spec` |
-| `GET`  | `/api/health`                      | `{ "ok": true, "provider": "mock" }`              |
-| `GET`  | `/api/runs`, `/api/runs/:id`       | JSON                                              |
-| `POST` | `/api/runs`                        | exactly `{ "spec": "..." }`                       |
+| Method | Path                               | Who                                            | Body                                                    |
+| ------ | ---------------------------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| `GET`  | `/`, `/demo`, `/runs`, `/runs/:id` | public, fixture runs only                      | HTML                                                    |
+| `POST` | `/demo`                            | public                                         | form with no `spec` field; a different spec is rejected |
+| `GET`  | `/api/health`                      | public                                         | `{ "ok": true, "provider": "mock" }`                    |
+| `GET`  | `/api/runs`, `/api/runs/:id`       | public, fixture runs only                      | JSON                                                    |
+| `POST` | `/api/runs`                        | `Authorization: Bearer` `FOUNDRY_ACCESS_TOKEN` | exactly `{ "spec": "..." }`                             |
+| `POST` | `/api/admin/purge`                 | same bearer token                              | empty, or `{ "ids": ["..."] }`                          |
 
 Run ids are UUID v4. HTML is escaped. The content security policy allows scripts only from this origin, and the only script is `/assets/app.js`, which updates the page through `textContent`.
 

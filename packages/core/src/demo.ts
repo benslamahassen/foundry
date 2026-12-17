@@ -37,3 +37,14 @@ The CLI runs the spec's command in the workspace. The hosted demo uses the same 
   case greet([" "]) throws
   case greet([""]) throws
 `;
+
+export function normalizeSpecText(markdown: string): string {
+  return markdown
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+}
+
+export function isFixtureSpec(markdown: string): boolean {
+  return normalizeSpecText(markdown) === normalizeSpecText(SAMPLE_SPEC);
+}

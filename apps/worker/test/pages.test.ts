@@ -61,7 +61,12 @@ describe('pages', () => {
     const hostile = renderDemo('<script>alert(1)</script>');
     expect(demoErrorMessage('<script>alert(1)</script>')).toBeNull();
     expect(hostile).not.toContain('<script>alert');
-    expect(renderHome({ runs: null, error: attack })).not.toContain('<script>alert');
+    expect(hostile).not.toContain('<textarea');
+    expect(hostile).not.toContain('with the run link');
+    expect(hostile).toContain('does not run test commands or open a PR');
+    const home = renderHome({ runs: null, error: attack });
+    expect(home).not.toContain('<script>alert');
+    expect(home).toContain('does not run test commands or open a PR');
   });
 
   it('refreshes a live run and rejects a forged status attribute', () => {

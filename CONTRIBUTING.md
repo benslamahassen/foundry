@@ -18,7 +18,7 @@ pnpm run format:check
 - `packages/core` — the engine. Keep it free of network, disk, and Worker APIs. New behavior needs a test that would fail if the behavior were faked.
 - `packages/cli` — arguments, the disk workspace, and process spawning.
 - `apps/worker` — the UI, the run actor, and the rate limiter.
-- `migrations` — D1 SQL. Don't edit a migration that has been applied; add the next one.
+- `migrations` — D1 SQL. Don't edit a migration that has been applied; add the next one. `0002_fixture.sql` marks which rows the public site may list. `scripts/purge-non-fixture.sh` deletes the rest from D1 `foundry`.
 - `examples/greeting` — the spec the demo runs. It must match `SAMPLE_SPEC` in `packages/core/src/demo.ts`.
 
 ## Commits

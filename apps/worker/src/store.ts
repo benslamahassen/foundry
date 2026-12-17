@@ -1,5 +1,5 @@
 import type { RunState } from '@foundry/core';
-import { cleanTitle } from '@foundry/core';
+import { cleanTitle, isFixtureSpec } from '@foundry/core';
 
 export interface RunListItem {
   id: string;
@@ -28,17 +28,19 @@ export function fitState(state: RunState): RunState {
 }
 
 export async function upsertRun(db: D1Database, state: RunState): Promise<void> {
+  const fixture = isFixtureSpec(state.spec.raw) ? 1 : 0;
   const stored = fitState(state);
   await db
     .prepare(
-      `INSERT INTO runs (id, created_at, updated_at, status, title, provider, mode, state_json, error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO runs (id, created_at, updated_at, status, title, provider, mode, state_json, error, fixture)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          updated_at = excluded.updated_at,
          status = excluded.status,
          title = excluded.title,
          state_json = excluded.state_json,
-         error = excluded.error`,
+         error = excluded.error,
+         fixture = excluded.fixture`,
     )
     .bind(
       stored.id,
@@ -50,6 +52,7 @@ export async function upsertRun(db: D1Database, state: RunState): Promise<void> 
       stored.mode,
       JSON.stringify(stored),
       stored.error ?? null,
+      fixture,
     )
     .run();
 }
@@ -59,6 +62,7 @@ export async function listRuns(db: D1Database, limit: number): Promise<RunListIt
     .prepare(
       `SELECT id, created_at, updated_at, status, title, provider, mode
        FROM runs
+       WHERE fixture = 1
        ORDER BY created_at DESC
        LIMIT ?`,
     )
@@ -82,4 +86,33 @@ export async function readRun(db: D1Database, id: string): Promise<RunState | nu
     .first<{ state_json: string }>();
   if (!row?.state_json) return null;
   return JSON.parse(row.state_json) as RunState;
+}
+
+export interface UnclassifiedRun {
+  id: string;
+  stateJson: string;
+}
+
+export async function listUnclassified(db: D1Database): Promise<UnclassifiedRun[]> {
+  const result = await db
+    .prepare('SELECT id, state_json FROM runs WHERE fixture = 0')
+    .all<{ id: string; state_json: string }>();
+  return (result.results ?? []).map((row) => ({ id: row.id, stateJson: row.state_json }));
+}
+
+export function rawFromStoredState(stateJson: string): string {
+  try {
+    const state = JSON.parse(stateJson) as { spec?: { raw?: unknown } };
+    return typeof state.spec?.raw === 'string' ? state.spec.raw : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function markFixture(db: D1Database, id: string): Promise<void> {
+  await db.prepare('UPDATE runs SET fixture = 1 WHERE id = ?').bind(id).run();
+}
+
+export async function deleteNonFixture(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM runs WHERE id = ? AND fixture = 0').bind(id).run();
 }

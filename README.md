@@ -1,10 +1,79 @@
 # Foundry
 
-A markdown feature spec goes in. A task graph, parallel agent work, verification gates, and a PR-ready patch come out.
+A markdown feature spec goes in. A task graph, parallel agent work, verification gates, and a patch come out.
 
-Foundry is an open-source software factory: the control loop that turns a written change into reviewed code. The interesting part is not a single prompt. It is the plan, the scheduling, the gates, and a provider interface you can replace. The public demo runs that loop with a deterministic mock provider, so anyone can watch a run without an API key.
+## Ninety seconds
+
+Foundry plans a one-file change and writes the patch. The review gate then stops that patch: the diff contains `FIXME(foundry)`, the reviewer returns `request_changes`, and the diff stays on disk instead of being called ready. That stopped patch is a regression [evalbench](https://evalbench.codebyben.dev) can measure. The run is what [agentscope](https://agentscope.codebyben.dev) explains. The walkthrough below is the Foundry step, using the deterministic mock.
+
+Deterministic mock; the hosted demo does not run test commands or open a PR.
 
 Live demo: [https://foundry.codebyben.dev](https://foundry.codebyben.dev)
+
+## A gate stops a patch
+
+From a checkout of this repo:
+
+```bash
+pnpm install
+pnpm run build
+pnpm foundry run examples/rejected/SPEC.md --provider mock
+```
+
+Scope of `mark-impl`: `src/marker.mjs`.
+
+The command exits 1 and prints:
+
+```text
+Incomplete marker  failed
+provider mock
+tasks 1/1
+gate scope  passed
+gate patch  passed
+gate review  failed
+  request_changes: the patch contains FIXME(foundry).
+error gate review failed
+```
+
+Reviewer decision: `request_changes`. Reason: the patch contains `FIXME(foundry)`. Scope and patch gates passed. The run failed. The patch it still writes:
+
+```diff
+--- /dev/null
++++ b/src/marker.mjs
+@@ -0,0 +1,4 @@
++export function marker(note) {
++  if (typeof note !== "string") throw new TypeError("note must be a string");
++  return "FIXME(foundry) " + note;
++}
+```
+
+Nothing is opened as a pull request.
+
+## Local commands are unsandboxed
+
+`foundry run` executes command gates on your machine. They are a bare executable plus arguments, `shell: false`, with a 120 second timeout. That is not a sandbox: `node --test` runs whatever the generated test imports. The hosted site does not run them. Read a spec before you run it.
+
+## Fixture
+
+```bash
+pnpm foundry run examples/greeting/SPEC.md --provider mock
+```
+
+Scope of `greet-impl`: `src/greet.mjs`. Scope of `greet-test`: `test/greet.test.mjs`.
+
+Expected output, exit 0:
+
+```text
+Greeting module  succeeded
+provider mock
+tasks 2/2
+gate scope  passed
+gate patch  passed
+gate node --test  passed
+gate review  passed
+```
+
+`node --test` passed on the generated files. The site at [https://foundry.codebyben.dev](https://foundry.codebyben.dev) is deployed from commit `45348cc` (`45348ccbdf76bb5c5a1426c3d0e1da45251432ee`). This revision is not on that site until you deploy it. The public pages run and list the greeting fixture only.
 
 ## Architecture
 
@@ -30,7 +99,7 @@ flowchart LR
   core --> disk
 ```
 
-The domain engine in `@foundry/core` has no I/O of its own. The CLI is the execution plane: it writes a workspace and runs command gates. The Worker is the control plane: one Durable Object per run, D1 for the list you can query, and a server-rendered UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The domain engine in `@foundry/core` has no I/O of its own. The CLI is the execution plane: it writes a workspace and runs command gates. The Worker is the control plane: one Durable Object per run, D1 for fixture history, and a server-rendered UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quickstart
 
@@ -42,29 +111,39 @@ pnpm run build
 pnpm foundry demo
 ```
 
-`demo` forces the mock provider and writes `.foundry/runs/<id>/` with `workspace/`, `patch.diff`, and `report.md`. The greeting spec's `node --test` gate runs for real.
+`demo` forces the mock provider and writes `.foundry/runs/<id>/` with `workspace/`, `patch.diff`, and `report.md`. The greeting spec's `node --test` gate runs for real, on your machine.
 
 ```bash
 pnpm foundry plan examples/greeting/SPEC.md
-pnpm foundry run examples/greeting/SPEC.md --provider mock
 pnpm dev   # http://localhost:8787
 ```
 
-A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` from the environment. The hosted site never accepts a key.
+A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` from the environment. The hosted site never accepts a provider key.
 
 ## Cloudflare resources
 
-Local `pnpm dev` provisions a local D1 database and applies `migrations/`. No id is committed in this repo, because one has not been created yet.
+Local `pnpm dev` uses the D1 database id in `wrangler.jsonc` and applies `migrations/`.
 
-Create the remote database once, from a machine logged in to the Cloudflare account that owns `codebyben.dev`:
+`migrations/0002_fixture.sql` adds `runs.fixture`. Public lists only read `fixture = 1`. After you apply it, delete the rows that were stored while the demo form accepted free-form specs:
 
 ```bash
-bash scripts/setup-cloudflare.sh
+pnpm exec wrangler d1 migrations apply foundry --remote
+bash scripts/purge-non-fixture.sh --remote --yes
 ```
 
-The script runs `wrangler d1 create foundry`, records the UUID with `scripts/write-d1-id.mjs`, and applies migrations locally and remotely. Commit the `database_id` it writes into `wrangler.jsonc`. That id is not a secret. Later deploys must keep it, or Wrangler can provision a second database and GitHub Actions will not write the new id back.
+The script keeps rows whose stored spec is the greeting fixture, deletes every other row, and writes `.wrangler/purge-ids.json`. That file is the body for erasing the matching Durable Objects after this revision is deployed:
 
-Then add these repository secrets and push to `main`:
+```bash
+pnpm exec wrangler secret put FOUNDRY_ACCESS_TOKEN
+curl -sS -X POST https://foundry.codebyben.dev/api/admin/purge \
+  -H "authorization: Bearer $FOUNDRY_ACCESS_TOKEN" \
+  -H "content-type: application/json" \
+  --data @.wrangler/purge-ids.json
+```
+
+If the token is unset, `POST /api/runs` and `POST /api/admin/purge` return 401. An hourly cron promotes fixture rows and deletes the rest, and erases those objects. Non-fixture rows are not retained.
+
+GitHub Actions deploys only when these repository secrets are set. This change does not deploy.
 
 | Secret                  | Used for                                                    |
 | ----------------------- | ----------------------------------------------------------- |
@@ -73,23 +152,23 @@ Then add these repository secrets and push to `main`:
 
 `.github/workflows/deploy.yml` deploys with `cloudflare/wrangler-action` and then runs `wrangler d1 migrations apply foundry --remote`. If either secret is missing, the workflow logs a skip and exits successfully.
 
-The Worker route is `foundry.codebyben.dev` with `custom_domain: true`. Deploy fails if that zone is not on the same account. `workers_dev` is also enabled, so the `*.workers.dev` hostname comes up either way.
+The Worker route is `foundry.codebyben.dev` with `custom_domain: true`. `workers_dev` is also enabled.
 
-Token permissions that are sufficient: Workers Scripts edit, D1 edit, and zone read/edit on `codebyben.dev` for the custom domain. Do not put provider API keys in the Worker. The public site constructs only the mock provider.
+Do not put provider API keys on the Worker. The public site constructs only the mock provider. `FOUNDRY_ACCESS_TOKEN` is a Worker secret, not a GitHub secret.
 
 ## Design decisions
 
 **A pure engine, two hosts.** Scheduling, diffs, the mock coder, and the provider protocol are testable without Workers or a network. The CLI and the Worker are adapters.
 
-**Durable Objects, not Workflows.** A run is one actor: storage, an alarm for resume, and a single pump. Workflows are a better fit once a run should outlive an isolate for minutes and fan out as steps. That is on the roadmap. The object model is the smaller one that already resumes.
+**Durable Objects, not Workflows.** A run is one actor: storage, an alarm for resume, and a single pump. Workflows are a better fit once a run should outlive an isolate for minutes and fan out as steps. That is on the roadmap.
 
-**The hosted demo does not run shell commands.** Workers cannot safely `spawn` a visitor's command, and they must not `eval` generated code. The hosted gates are scope, patch round-trip, and the mock review. Command lines from the spec are stored on the report as not executed. The CLI runs them, unsandboxed, as an executable plus arguments with `shell: false`.
+**The hosted demo does not run shell commands or open a PR.** Workers do not `spawn` a visitor command and do not `eval` generated code. Hosted gates are scope, patch round-trip, and the mock review. Command lines from the fixture are recorded as not executed.
 
-**The mock provider is a heuristic, not a fake LLM.** Explicit tasks skip planning. Implementation accepts a tiny function DSL and emits `.mjs` that `node --test` can run. It is deterministic so CI and the public site need no keys. It is not a substitute for a model on an arbitrary spec: unsupported acceptance fails the task.
+**Public pages are fixture-only.** `/demo` runs the greeting spec and ignores any other spec. `/runs` and `GET /api/runs` list `fixture = 1` only. A run whose spec is not that fixture is not shown. Free-form `POST /api/runs` requires `Authorization: Bearer` matching `FOUNDRY_ACCESS_TOKEN`. A warning is not the control.
 
-**Public runs are public.** The demo stores the spec, logs, and patch so the UI can show them. Do not submit secrets. The API accepts only `{"spec":"..."}`. Provider, base URL, and command fields in that JSON are rejected. Requests are rate-limited per hashed client address.
+**The mock provider is a heuristic, not a fake LLM.** Explicit tasks skip planning. Implementation accepts a tiny function DSL and emits `.mjs` that `node --test` can run. Unsupported acceptance fails the task.
 
-**No invented history.** The run list shows runs that actually happened in this database. There are no sample users, quotes, or counts baked into the page.
+**No invented history.** The run list shows fixture runs stored in this database. There are no sample users, quotes, or counts baked into the page.
 
 ## Roadmap
 

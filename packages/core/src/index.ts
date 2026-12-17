@@ -2,7 +2,7 @@ export { splitCommand } from './command.js';
 export { resolveConfig, type GateSpec, type ResolvedConfig } from './config.js';
 export { generateChanges, resolveInside } from './codegen.js';
 export { assertDag, assertSchedulable, dependsTransitively, readyTaskIds } from './dag.js';
-export { SAMPLE_SPEC } from './demo.js';
+export { isFixtureSpec, normalizeSpecText, SAMPLE_SPEC } from './demo.js';
 export { FoundryError, errorMessage, isFoundryError } from './errors.js';
 export {
   createInitialState,

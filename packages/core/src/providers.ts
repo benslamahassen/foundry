@@ -126,14 +126,17 @@ export class MockProvider implements LlmProvider {
       });
     } else if (system.includes('foundry.review.v1')) {
       const patch = typeof payload.patch === 'string' ? payload.patch : '';
-      const verdict =
-        patch.includes('+++ ') && !patch.includes('FIXME(foundry)') ? 'approve' : 'request_changes';
+      const marked = patch.includes('FIXME(foundry)');
+      const verdict = patch.includes('+++ ') && !marked ? 'approve' : 'request_changes';
+      const summary =
+        verdict === 'approve'
+          ? 'approve: the patch is non-empty and has no blocking marker.'
+          : marked
+            ? 'request_changes: the patch contains FIXME(foundry).'
+            : 'request_changes: the patch is empty.';
       content = JSON.stringify({
         verdict,
-        summary:
-          verdict === 'approve'
-            ? 'The patch is non-empty and has no blocking marker.'
-            : 'The patch is empty or marked incomplete.',
+        summary,
         comments: [],
       });
     } else {

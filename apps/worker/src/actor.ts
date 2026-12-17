@@ -62,6 +62,11 @@ export class RunActor extends DurableObject<Env> {
     return (await this.ctx.storage.get<RunState>('state')) ?? null;
   }
 
+  async erase(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
   override async alarm(): Promise<void> {
     this.kick();
     if (this.pumping) await this.pumping;

@@ -9,9 +9,11 @@ Report a vulnerability privately through [GitHub security advisories](https://gi
 `https://foundry.codebyben.dev` is a public demo.
 
 - It constructs only `MockProvider`. A Worker secret cannot switch it onto a visitor-supplied model or URL.
-- `POST /api/runs` accepts exactly `{"spec":"..."}`. Extra fields are rejected. The form accepts only the `spec` field.
-- Specs, logs, and patches are stored and shown to anyone with the run link, and the run list shows titles. Do not submit secrets, credentials, or private source.
-- Command lines in a spec are recorded and are not executed.
+- `/demo` and `/runs` are fixture-only. The form does not accept a spec. `POST /demo` runs the greeting fixture, or rejects the body when a `spec` field is present and is not that fixture. `GET /runs` and `GET /api/runs` return rows with `fixture = 1` only.
+- A run that is not the greeting fixture is not shown on the public pages, including when the Durable Object still has it. The response is the same 404 as a missing id.
+- `POST /api/runs` accepts exactly `{"spec":"..."}` and requires `Authorization: Bearer` matching the `FOUNDRY_ACCESS_TOKEN` Worker secret. If that secret is unset, the route returns 401. Those runs are omitted from the public list and are deleted by the hourly retention job.
+- Non-fixture rows are not retained. `scripts/purge-non-fixture.sh` deletes them from D1. `POST /api/admin/purge` with the same bearer token erases the matching Durable Objects. Apply `migrations/0002_fixture.sql` before the script.
+- Command lines in the fixture are recorded and are not executed.
 - Bodies are capped. Specs are capped. Task counts are capped.
 - Run creation is rate-limited to 6 per hour per client address. Reads are limited to 120 per minute. The address is hashed and not stored. Requests to a loopback host, and requests without `CF-Connecting-IP`, use a higher limit so local development works. Cloudflare overwrites that header on the public edge, and the public hostname is not loopback.
 - Responses set `nosniff`, `no-referrer`, `DENY` framing, a locked-down permissions policy, and a content security policy with no inline scripts. HTML is escaped. Error query parameters are an allowlist, not reflected text.
