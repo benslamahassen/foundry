@@ -1,0 +1,18 @@
+{
+  "format": "foundry/rejected-patch/v1",
+  "spec": "SPEC.md",
+  "handoff": {
+    "task": "mark-impl",
+    "scope": ["src/marker.mjs"],
+    "implementation": "mock",
+    "output": "patch"
+  },
+  "checks": [
+    { "gate": "scope", "kind": "deterministic", "status": "passed" },
+    { "gate": "patch", "kind": "deterministic", "status": "passed" },
+    { "gate": "review", "kind": "mock", "status": "failed" }
+  ],
+  "review": { "verdict": "request_changes", "reason": "FIXME(foundry)" },
+  "runStatus": "failed",
+  "policy": { "maxAutomaticRetries": 0, "stop": "human_review", "owner": "spec_owner" }
+}

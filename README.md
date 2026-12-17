@@ -1,14 +1,26 @@
 # Foundry
 
-A markdown feature spec goes in. A task graph, parallel agent work, verification gates, and a patch come out.
+Inspect a patch that meets the spec but fails review. From the repository root, use Node.js 22.6 or later to validate the example offline. No install or API key is needed.
 
-## Ninety seconds
+```bash
+node scripts/rejected-workflow.mjs
+```
 
-Foundry plans a one-file change and writes the patch. The review gate then stops that patch: the diff contains `FIXME(foundry)`, the reviewer returns `request_changes`, and the diff stays on disk instead of being called ready. That stopped patch is a regression [evalbench](https://evalbench.codebyben.dev) can measure. The run is what [agentscope](https://agentscope.codebyben.dev) explains. The walkthrough below is the Foundry step, using the deterministic mock.
+Expected output (exit 0):
 
-Deterministic mock; the hosted demo does not run test commands or open a PR.
+```text
+Valid fixture: mark-impl -> request_changes -> human_review
+```
 
-Live demo: [https://foundry.codebyben.dev](https://foundry.codebyben.dev)
+The check validates a recorded example. The patch itself failed review. Open [the workflow](examples/rejected/workflow.json) alongside [the spec](examples/rejected/SPEC.md) to see why.
+
+- **Handoff.** The spec assigns `mark-impl` a single file, `src/marker.mjs`, and requires the marker `FIXME(foundry)`.
+- **Checks.** The deterministic scope and patch checks pass. The mock reviewer rejects the required marker. The engine records `failed` and keeps the diff.
+- **Human review.** Stop without automatic retries. Ask the spec owner to resolve the conflict before starting another run. Removing the marker silently would violate the spec.
+
+The [validator](scripts/rejected-workflow.mjs) checks the fixed v1 format and exits nonzero on a mismatch. It never runs a task, command gate or model. The handoff to a human is documented policy. The engine does not dispatch a review or resume a run.
+
+This Foundry-specific example takes inspiration from the [Open Factory Spec](https://www.warp.dev/open-source/open-factory-spec). It makes no compatibility claim. The hosted mock does not run test commands or open pull requests.
 
 ## A gate stops a patch
 
