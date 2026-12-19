@@ -88,7 +88,7 @@ gate review  passed
 
 A successful run also prints `next foundry pr --out <run-dir>`. `node --test` passed on the generated files. The run directory also contains `run.json`.
 
-The intended public host is [https://foundry.codebyben.dev](https://foundry.codebyben.dev). On 2026-12-19 that hostname returned HTTP 500, `workers.dev` was disabled for the `foundry` Worker, and the hostname was not attached as a Workers custom domain. The deploy job on `main` skipped because `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` were unset. This revision is not on a public Foundry site until you deploy it and attach the route. After that deploy, the public pages should run and list the greeting fixture and the rejected fixture. The hosted demo stays mock-only: it does not run test commands or open a pull request. The catalog page is [https://codebyben.dev/foundry](https://codebyben.dev/foundry).
+The public host is [https://foundry.codebyben.dev](https://foundry.codebyben.dev). On 2026-12-19 that hostname returned HTTP 200 after the Worker was deployed and the custom domain was attached. `workers.dev` stays disabled. The deploy job on `main` still skips when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are unset, so a later push does not deploy itself. The hourly cleanup cron in `wrangler.jsonc` is not installed, because this Cloudflare account is already at the Workers Free limit of 5 cron triggers. The hosted demo stays mock-only: it does not run test commands or open a pull request. The catalog page is [https://codebyben.dev/foundry](https://codebyben.dev/foundry).
 
 ## Live providers and a real checkout
 
