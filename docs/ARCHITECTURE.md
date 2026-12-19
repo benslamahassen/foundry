@@ -14,7 +14,7 @@ The Worker imports the same `executeRun` the CLI does. Hosted mode passes `MockP
 
 ## Spec
 
-Optional YAML-like front matter: `title`, `concurrency` (1–8), `provider` (`mock`, `openai`, `anthropic`), and `commands` as an indented list. Unknown keys are errors. Sections are `## Context`, `## Requirements` (bullets), and `## Tasks`.
+Optional YAML-like front matter: `title`, `concurrency` (1–8), `provider` (a lowercase slug: a built-in id or a custom id from `foundry.config.json`), `repairs` (0–4), and `commands` as an indented list. Unknown keys are errors. Sections are `## Context`, `## Requirements` (bullets), and `## Tasks`. The hosted Worker still runs the mock provider even when a spec names another provider.
 
 A task is `### id: title` with `- depends:`, `- scope:`, and `- acceptance:`. Ids match `^[a-z][a-z0-9-]{0,48}$`. A scope is an exact relative file or `dir/**`. Globs with `*`, `?`, or braces are rejected. Overlapping scopes must be ordered by a dependency. Cycles and unknown dependencies are rejected.
 
@@ -72,7 +72,7 @@ Order: scope, patch, command gates (CLI only), review.
 
 - **Scope.** Every changed path matches some task scope, and the run changed something.
 - **Patch.** The unified diff rebuilds to the same text and applies back onto the base.
-- **Command.** CLI only. `splitCommand` rejects newlines, unclosed quotes, and shell metacharacters. The executable must be a bare name (`node`, `pnpm`), never a path. `spawn` uses `shell: false`. Timeout is 120 seconds. A non-zero exit fails the run and keeps the patch.
+- **Command.** CLI only. `splitCommand` rejects newlines, unclosed quotes, and shell metacharacters. The executable must be a bare name (`node`, `pnpm`), never a path. `spawn` uses `shell: false`. Timeout is 120 seconds. A non-zero exit can schedule a repair while the budget remains. After the budget is gone, the run fails and keeps the patch.
 - **Review.** The provider returns `{ "verdict": "approve" | "request_changes", ... }`.
 
 Hosted config copies command lines into `localCommands` and does not create command gates. The report says they were not executed.
@@ -87,22 +87,22 @@ Line LCS, capped at 500 lines per file. Headers are `--- a/path` / `+++ b/path` 
 
 ## Worker data
 
-`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. The `fixture` column is 1 only when `spec.raw` is the greeting fixture or the rejected fixture. Public queries filter on that column. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, then refuses the response unless the caller is authorized or the spec is the fixture. A deleted D1 row does not make a leftover object public.
+`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. The `fixture` column is 1 only when `spec.raw` is the greeting fixture or the rejected fixture. Public queries filter on that column. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, then refuses the response unless the caller is authorized or the spec is the greeting fixture or the rejected fixture. A deleted D1 row does not make a leftover object public.
 
-Retention: non-fixture rows are not kept. The hourly cron promotes rows whose stored spec is the fixture and deletes the others, erasing those objects. `scripts/purge-non-fixture.sh` does the D1 half immediately. `POST /api/admin/purge` does both, and accepts `{"ids":[...]}` so objects can be erased after the rows are already gone.
+Retention: non-fixture rows are not kept. The hourly cron promotes rows whose stored spec is the greeting fixture or the rejected fixture and deletes the others, erasing those objects. `scripts/purge-non-fixture.sh` does the D1 half immediately. `POST /api/admin/purge` does both, and accepts `{"ids":[...]}` so objects can be erased after the rows are already gone.
 
 `RateLimiter` is one SQLite object per hashed address and bucket (`run` or `read`), not one global object. The raw address is not stored. Production limits: 6 run creates per hour and 120 reads per minute, keyed by `CF-Connecting-IP`, which Cloudflare sets and overwrites. Requests to a loopback host, and requests without that header, use a much higher limit so `wrangler dev` stays usable. Do not treat a missing header as an anonymity feature in production; the edge sets it and the public hostname is not loopback.
 
 Public endpoints:
 
-| Method | Path                               | Who                                            | Body                                                    |
-| ------ | ---------------------------------- | ---------------------------------------------- | ------------------------------------------------------- |
-| `GET`  | `/`, `/demo`, `/runs`, `/runs/:id` | public, fixture runs only                      | HTML                                                    |
-| `POST` | `/demo`                            | public                                         | form with no `spec` field; a different spec is rejected |
-| `GET`  | `/api/health`                      | public                                         | `{ "ok": true, "provider": "mock" }`                    |
-| `GET`  | `/api/runs`, `/api/runs/:id`       | public, fixture runs only                      | JSON                                                    |
-| `POST` | `/api/runs`                        | `Authorization: Bearer` `FOUNDRY_ACCESS_TOKEN` | exactly `{ "spec": "..." }`                             |
-| `POST` | `/api/admin/purge`                 | same bearer token                              | empty, or `{ "ids": ["..."] }`                          |
+| Method | Path                               | Who                                            | Body                                                                             |
+| ------ | ---------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| `GET`  | `/`, `/demo`, `/runs`, `/runs/:id` | public, fixture runs only                      | HTML                                                                             |
+| `POST` | `/demo`                            | public                                         | form field `fixture` set to `greeting` or `rejected`; a `spec` field is rejected |
+| `GET`  | `/api/health`                      | public                                         | `{ "ok": true, "provider": "mock" }`                                             |
+| `GET`  | `/api/runs`, `/api/runs/:id`       | public, fixture runs only                      | JSON                                                                             |
+| `POST` | `/api/runs`                        | `Authorization: Bearer` `FOUNDRY_ACCESS_TOKEN` | exactly `{ "spec": "..." }`                                                      |
+| `POST` | `/api/admin/purge`                 | same bearer token                              | empty, or `{ "ids": ["..."] }`                                                   |
 
 Run ids are UUID v4. HTML is escaped. The content security policy allows scripts only from this origin, and the only script is `/assets/app.js`, which updates the page through `textContent`.
 

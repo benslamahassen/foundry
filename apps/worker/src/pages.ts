@@ -323,7 +323,7 @@ function layout(input: {
   ${input.body}
   <footer class="site">
     <a href="https://codebyben.dev">codebyben.dev</a>
-    <a href="https://github.com/benslamahassen/foundry">GitHub</a>
+    <a href="https://github.com/codebyben001/foundry">GitHub</a>
   </footer>
   <script src="/assets/app.js" defer></script>
 </body>
