@@ -17,4 +17,6 @@ export const LIMITS = {
   acceptanceChars: 8_000,
   commands: 8,
   commandChars: 200,
+  maxRepairs: 4,
+  defaultRepairs: 2,
 } as const;

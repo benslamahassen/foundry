@@ -1,3 +1,4 @@
+import { assertProviderId } from './catalog.js';
 import { assertSchedulable } from './dag.js';
 import { FoundryError } from './errors.js';
 import { LIMITS } from './limits.js';
@@ -9,7 +10,8 @@ const TASK_ID = /^[a-z][a-z0-9-]{0,48}$/;
 export interface FrontMatter {
   title?: string;
   concurrency?: number;
-  provider?: 'mock' | 'openai' | 'anthropic';
+  provider?: string;
+  repairs?: number;
   commands: string[];
 }
 
@@ -143,10 +145,20 @@ function parseFrontMatter(block: string): FrontMatter {
       }
       result.concurrency = parsed;
     } else if (key === 'provider') {
-      if (value !== 'mock' && value !== 'openai' && value !== 'anthropic') {
-        throw new FoundryError('provider must be mock, openai, or anthropic', 'bad_spec');
+      try {
+        result.provider = assertProviderId(value.trim());
+      } catch {
+        throw new FoundryError('provider must be a short lowercase slug', 'bad_spec');
       }
-      result.provider = value;
+    } else if (key === 'repairs') {
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > LIMITS.maxRepairs) {
+        throw new FoundryError(
+          `repairs must be an integer from 0 to ${LIMITS.maxRepairs}`,
+          'bad_spec',
+        );
+      }
+      result.repairs = parsed;
     } else if (key === 'commands') {
       if (value.trim() !== '') throw new FoundryError('commands must be a list', 'bad_spec');
       const commands: string[] = [];

@@ -111,15 +111,7 @@ export class MockProvider implements LlmProvider {
       content = JSON.stringify({ tasks });
     } else if (system.includes('foundry.implement.v1')) {
       const task = asObject(payload.task, 'bad_prompt');
-      const scope = Array.isArray(task.scope)
-        ? task.scope.filter((item): item is string => typeof item === 'string')
-        : [];
-      const changes = generateChanges({
-        id: typeof task.id === 'string' ? task.id : 'task',
-        title: typeof task.title === 'string' ? task.title : 'Task',
-        acceptance: typeof task.acceptance === 'string' ? task.acceptance : '',
-        scope,
-      });
+      const changes = mockChanges(task, payload);
       content = JSON.stringify({
         summary: `Implemented ${typeof task.id === 'string' ? task.id : 'task'} with the mock heuristic.`,
         changes,
@@ -148,18 +140,22 @@ export class MockProvider implements LlmProvider {
 }
 
 export class OpenAiCompatibleProvider implements LlmProvider {
-  readonly id = 'openai';
+  readonly id: string;
 
   constructor(
     private readonly options: {
+      id?: string;
       apiKey: string;
       model: string;
       baseUrl: string;
       allowLoopback?: boolean;
+      apiKeyOptional?: boolean;
       fetchImpl?: FetchLike;
       timeoutMs?: number;
     },
-  ) {}
+  ) {
+    this.id = options.id ?? 'openai';
+  }
 
   async complete(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const allowLoopback = this.options.allowLoopback ?? true;
@@ -171,12 +167,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       messages: request.messages,
       ...(request.responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
     };
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (this.options.apiKey) headers.authorization = `Bearer ${this.options.apiKey}`;
+    else if (!this.options.apiKeyOptional) {
+      throw new FoundryError('OPENAI_API_KEY is empty', 'missing_api_key');
+    }
     const json = await postJson(
       url,
-      {
-        authorization: `Bearer ${this.options.apiKey}`,
-        'content-type': 'application/json',
-      },
+      headers,
       body,
       this.options.fetchImpl,
       this.options.timeoutMs ?? 60_000,
@@ -194,17 +192,20 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 }
 
 export class AnthropicProvider implements LlmProvider {
-  readonly id = 'anthropic';
+  readonly id: string;
 
   constructor(
     private readonly options: {
+      id?: string;
       apiKey: string;
       model: string;
       baseUrl?: string;
       fetchImpl?: FetchLike;
       timeoutMs?: number;
     },
-  ) {}
+  ) {
+    this.id = options.id ?? 'anthropic';
+  }
 
   async complete(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
     const url = joinProviderUrl(
@@ -247,17 +248,20 @@ export class AnthropicProvider implements LlmProvider {
 }
 
 export type ProviderConfig =
-  | { kind: 'mock' }
+  | { kind: 'mock'; id?: string }
   | {
       kind: 'openai';
+      id?: string;
       apiKey: string;
       model: string;
       baseUrl: string;
       allowLoopback?: boolean;
+      apiKeyOptional?: boolean;
       fetchImpl?: FetchLike;
     }
   | {
       kind: 'anthropic';
+      id?: string;
       apiKey: string;
       model: string;
       baseUrl?: string;
@@ -266,9 +270,9 @@ export type ProviderConfig =
 
 export function createProvider(config: ProviderConfig): LlmProvider {
   if (config.kind === 'mock') return new MockProvider();
-  if (!config.apiKey.trim()) {
+  if (!config.apiKey.trim() && !(config.kind === 'openai' && config.apiKeyOptional)) {
     throw new FoundryError(
-      config.kind === 'openai' ? 'OPENAI_API_KEY is empty' : 'ANTHROPIC_API_KEY is empty',
+      config.kind === 'openai' ? 'provider API key is empty' : 'ANTHROPIC_API_KEY is empty',
       'missing_api_key',
     );
   }
@@ -314,6 +318,38 @@ async function postJson(
   } catch {
     throw new FoundryError(`${provider} returned invalid JSON`, 'provider_error');
   }
+}
+
+function mockChanges(
+  task: Record<string, unknown>,
+  payload: Record<string, unknown>,
+): ReturnType<typeof generateChanges> {
+  if (payload.repair && Array.isArray(payload.originalTasks)) {
+    const changes = payload.originalTasks.flatMap((entry) => {
+      const original = asObject(entry, 'bad_prompt');
+      const scope = Array.isArray(original.scope)
+        ? original.scope.filter((item): item is string => typeof item === 'string')
+        : [];
+      return generateChanges({
+        id: typeof original.id === 'string' ? original.id : 'task',
+        title: typeof original.title === 'string' ? original.title : 'Task',
+        acceptance: typeof original.acceptance === 'string' ? original.acceptance : '',
+        scope,
+      });
+    });
+    if (changes.length === 0)
+      throw new FoundryError('mock repair had no original tasks', 'codegen');
+    return changes;
+  }
+  const scope = Array.isArray(task.scope)
+    ? task.scope.filter((item): item is string => typeof item === 'string')
+    : [];
+  return generateChanges({
+    id: typeof task.id === 'string' ? task.id : 'task',
+    title: typeof task.title === 'string' ? task.title : 'Task',
+    acceptance: typeof task.acceptance === 'string' ? task.acceptance : '',
+    scope,
+  });
 }
 
 function firstOf(value: unknown): unknown {

@@ -1,0 +1,12 @@
+{
+  "provider": "openai",
+  "repairs": 2,
+  "providers": {
+    "my-gateway": {
+      "kind": "openai",
+      "baseUrl": "https://llm.example.com/v1",
+      "apiKeyEnv": "MY_GATEWAY_KEY",
+      "model": "custom-model"
+    }
+  }
+}

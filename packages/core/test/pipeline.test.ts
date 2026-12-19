@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { generateChanges } from '../src/codegen.js';
 import { resolveConfig } from '../src/config.js';
-import { SAMPLE_SPEC } from '../src/demo.js';
+import { REJECTED_SPEC, SAMPLE_SPEC } from '../src/demo.js';
 import {
   createInitialState,
   executeRun,
@@ -55,6 +55,11 @@ describe('spec and schedule', () => {
   it('parses the greeting spec that ships in examples/', async () => {
     const text = await readFile(exampleSpec, 'utf8');
     expect(text).toBe(SAMPLE_SPEC);
+    const rejected = await readFile(
+      fileURLToPath(new URL('../../../examples/rejected/SPEC.md', import.meta.url)),
+      'utf8',
+    );
+    expect(rejected).toBe(REJECTED_SPEC);
     const spec = parseSpec(text);
     expect(spec.title).toBe('Greeting module');
     expect(spec.tasks.map((task) => task.id)).toEqual(['greet-impl', 'greet-test']);
@@ -417,11 +422,88 @@ describe('engine', () => {
     expect(final.status).toBe('failed');
     expect(final.error).toContain('node --test');
     expect(final.patch).toContain('greet');
-    expect(final.gates.map((gate) => `${gate.kind}:${gate.status}`)).toEqual([
-      'scope:passed',
-      'patch:passed',
-      'command:failed',
-    ]);
+    expect(final.gates.some((gate) => gate.kind === 'command' && gate.status === 'failed')).toBe(
+      true,
+    );
+    expect(final.repairCount).toBe(2);
+    expect(final.tasks.some((task) => task.id === 'repair-1')).toBe(true);
+  });
+
+  it('stops for a person when review rejects text the spec requires', async () => {
+    const spec = parseSpec(REJECTED_SPEC);
+    const final = await executeRun(
+      createInitialState({
+        id: 'run-rejected',
+        now: '2026-01-01T00:00:00.000Z',
+        spec,
+        mode: 'hosted',
+        providerId: 'mock',
+        config: resolveConfig(spec, { mode: 'hosted' }),
+      }),
+      baseHost(),
+    );
+    expect(final.status).toBe('failed');
+    expect(final.repairCount).toBe(0);
+    expect(final.tasks.map((task) => task.id)).toEqual(['mark-impl']);
+    expect(final.patch).toContain('FIXME(foundry)');
+    expect(final.handoff?.stop).toBe('human_review');
+    expect(final.handoff?.reason).toContain('FIXME(foundry)');
+  });
+
+  it('repairs a review failure and then succeeds', async () => {
+    const spec = parseSpec(`---
+repairs: 2
+---
+# One
+
+## Tasks
+
+### only: Only
+- depends:
+- scope: src/only.mjs
+- acceptance: export const task
+`);
+    let reviews = 0;
+    const provider = {
+      id: 'repairing',
+      async complete(request: LlmRequest): Promise<LlmResponse> {
+        const system = request.messages.find((message) => message.role === 'system')?.content ?? '';
+        if (system.includes('foundry.review')) {
+          reviews += 1;
+          return json({
+            verdict: reviews === 1 ? 'request_changes' : 'approve',
+            summary: reviews === 1 ? 'needs a second pass' : 'ok',
+            comments: [],
+          });
+        }
+        const payload = readPayload(request.messages) as { task: { scope: string[] } };
+        return json({
+          summary: 'wrote it',
+          changes: [
+            {
+              path: payload.task.scope[0],
+              action: 'write',
+              content: `export const task = ${reviews + 1};\n`,
+            },
+          ],
+        });
+      },
+    };
+    const final = await executeRun(
+      createInitialState({
+        id: 'run-repair',
+        now: '2026-01-01T00:00:00.000Z',
+        spec,
+        mode: 'hosted',
+        providerId: 'repairing',
+        config: resolveConfig(spec, { mode: 'hosted' }),
+      }),
+      baseHost({ provider }),
+    );
+    expect(final.status).toBe('succeeded');
+    expect(final.repairCount).toBe(1);
+    expect(final.tasks.map((task) => task.id)).toEqual(['only', 'repair-1']);
+    expect(reviews).toBe(2);
   });
 
   it('resumes a task that was left running', async () => {
@@ -450,7 +532,10 @@ describe('engine', () => {
   });
 
   it('asks for changes when review rejects the patch', async () => {
-    const spec = parseSpec(`# One
+    const spec = parseSpec(`---
+repairs: 0
+---
+# One
 
 ## Tasks
 

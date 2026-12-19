@@ -1,7 +1,7 @@
 {
   "name": "foundry",
   "version": "0.1.0",
-  "description": "Turn a markdown spec into a task graph, parallel agent work, verification, and a patch.",
+  "description": "Turn a markdown spec into a task graph, parallel agent work, verification, a patch, and a pull request.",
   "type": "module",
   "license": "MIT",
   "bin": {

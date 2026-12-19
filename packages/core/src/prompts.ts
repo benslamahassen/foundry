@@ -14,6 +14,7 @@ export const IMPLEMENT_SYSTEM = [
   'Shape: {"summary":string,"changes":[{"path":string,"action":"write"|"delete","content":string}]}.',
   'Paths must stay inside the task scope. Use relative POSIX paths.',
   'Write complete file contents. Do not include secrets, and do not wrap the JSON in prose.',
+  'A repair payload includes the failed gate. Fix that failure and keep every original spec requirement.',
 ].join('\n');
 
 export const REVIEW_SYSTEM = [

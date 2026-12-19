@@ -11,6 +11,7 @@ import { renderReport } from './report.js';
 import type { ParsedSpec, TaskDraft } from './spec.js';
 import { asObject, asString, parseModelJson, payloadMessages, redact, truncate } from './text.js';
 import { readyTaskIds } from './dag.js';
+import { draftRepairTask, repairConflict } from './repair.js';
 import { snapshotWorkspace, type FileChange, type Workspace } from './workspace.js';
 
 export type RunStatus =
@@ -47,6 +48,19 @@ export interface GateResult {
   finishedAt: string;
 }
 
+export interface RepairAttempt {
+  attempt: number;
+  reason: string;
+  taskIds: string[];
+  startedAt: string;
+}
+
+export interface Handoff {
+  owner: 'spec_owner';
+  stop: 'human_review';
+  reason: string;
+}
+
 export interface RunState {
   id: string;
   createdAt: string;
@@ -62,6 +76,9 @@ export interface RunState {
   report: string;
   error?: string;
   config: ResolvedConfig;
+  repairCount: number;
+  repairs: RepairAttempt[];
+  handoff?: Handoff;
 }
 
 export interface CommandResult {
@@ -111,6 +128,8 @@ export function createInitialState(input: {
     patch: '',
     report: '',
     config: input.config,
+    repairCount: 0,
+    repairs: [],
   };
 }
 
@@ -153,65 +172,96 @@ export async function executeRun(initial: RunState, host: Host): Promise<RunStat
       await restoreSucceeded(state, host.workspace);
     }
 
-    state = { ...state, status: 'running' };
-    state = await save(state, host);
-
-    while (!isTerminal(state.status)) {
-      throwIfCancelled(host.signal);
-      const ready = readyTaskIds(state.tasks);
-      if (ready.length === 0) break;
-      const batch = ready.slice(0, state.config.concurrency);
-      const startedAt = host.now();
-      state = {
-        ...state,
-        tasks: state.tasks.map((task) =>
-          batch.includes(task.id) ? { ...task, status: 'running', startedAt } : task,
-        ),
-      };
+    for (;;) {
+      state = { ...state, status: 'running' };
       state = await save(state, host);
-      const results = await Promise.all(batch.map((id) => runTask(state, id, host)));
-      state = applyOutcomes(state, results, host.now());
-      state = await save(state, host);
-    }
 
-    state = blockPending(state, host.now());
-    if (state.tasks.some((task) => task.status !== 'succeeded')) {
-      return await finish(state, 'failed', host, baseSnapshot, 'one or more tasks failed');
-    }
-
-    state = { ...state, status: 'verifying' };
-    state = await attachPatch(state, host, baseSnapshot);
-    state = await save(state, host);
-
-    for (const gate of state.config.gates) {
-      throwIfCancelled(host.signal);
-      const startedAt = host.now();
-      const outcome = await runGate(gate, state, host, baseSnapshot);
-      const result: GateResult = {
-        name: gate.name,
-        kind: gate.kind,
-        status: outcome.status,
-        detail: truncate(redact(outcome.detail), LIMITS.logMessage),
-        startedAt,
-        finishedAt: host.now(),
-      };
-      state = {
-        ...state,
-        gates: [...state.gates, result],
-      };
-      state = note(
-        state,
-        host,
-        result.status === 'failed' ? 'error' : 'info',
-        `gate ${result.name}: ${result.status}`,
-      );
-      state = await save(state, host);
-      if (result.status === 'failed') {
-        return await finish(state, 'failed', host, baseSnapshot, `gate ${result.name} failed`);
+      while (!isTerminal(state.status)) {
+        throwIfCancelled(host.signal);
+        const ready = readyTaskIds(state.tasks);
+        if (ready.length === 0) break;
+        const batch = ready.slice(0, state.config.concurrency);
+        const startedAt = host.now();
+        state = {
+          ...state,
+          tasks: state.tasks.map((task) =>
+            batch.includes(task.id) ? { ...task, status: 'running', startedAt } : task,
+          ),
+        };
+        state = await save(state, host);
+        const results = await Promise.all(batch.map((id) => runTask(state, id, host)));
+        state = applyOutcomes(state, results, host.now());
+        state = await save(state, host);
       }
-    }
 
-    return await finish(state, 'succeeded', host, baseSnapshot);
+      if (state.tasks.some((task) => task.status === 'failed')) {
+        if (state.repairCount < state.config.maxRepairs) {
+          state = retryFailedTasks(state, host);
+          state = await save(state, host);
+          continue;
+        }
+        state = blockPending(state, host.now());
+        state = withHandoff(state, 'task repair budget exhausted');
+        return await finish(state, 'failed', host, baseSnapshot, 'one or more tasks failed');
+      }
+      if (state.tasks.some((task) => task.status !== 'succeeded')) {
+        state = blockPending(state, host.now());
+        return await finish(state, 'failed', host, baseSnapshot, 'one or more tasks failed');
+      }
+
+      state = { ...state, status: 'verifying', patch: '' };
+      state = await attachPatch(state, host, baseSnapshot);
+      state = await save(state, host);
+
+      let failedGate: GateResult | null = null;
+      for (const gate of state.config.gates) {
+        throwIfCancelled(host.signal);
+        const startedAt = host.now();
+        const outcome = await runGate(gate, state, host, baseSnapshot);
+        const result: GateResult = {
+          name: gate.name,
+          kind: gate.kind,
+          status: outcome.status,
+          detail: truncate(redact(outcome.detail), LIMITS.logMessage),
+          startedAt,
+          finishedAt: host.now(),
+        };
+        state = {
+          ...state,
+          gates: [...state.gates, result],
+        };
+        state = note(
+          state,
+          host,
+          result.status === 'failed' ? 'error' : 'info',
+          `gate ${result.name}: ${result.status}`,
+        );
+        state = await save(state, host);
+        if (result.status === 'failed') {
+          failedGate = result;
+          break;
+        }
+      }
+      if (!failedGate) return await finish(state, 'succeeded', host, baseSnapshot);
+
+      const conflict = repairConflict(state, failedGate);
+      const repairable = failedGate.kind === 'command' || failedGate.kind === 'review';
+      if (conflict) {
+        state = withHandoff(state, conflict);
+        return await finish(state, 'failed', host, baseSnapshot, `gate ${failedGate.name} failed`);
+      }
+      if (!repairable || state.repairCount >= state.config.maxRepairs) {
+        if (repairable) state = withHandoff(state, 'repair budget exhausted');
+        return await finish(state, 'failed', host, baseSnapshot, `gate ${failedGate.name} failed`);
+      }
+      const drafted = draftRepairTask(state, failedGate);
+      if (!drafted.ok) {
+        state = withHandoff(state, drafted.reason);
+        return await finish(state, 'failed', host, baseSnapshot, `gate ${failedGate.name} failed`);
+      }
+      state = scheduleRepair(state, host, drafted.task, failedGate);
+      state = await save(state, host);
+    }
   } catch (error) {
     const cancelled = isFoundryError(error) && error.code === 'cancelled';
     const message = redact(errorMessage(error));
@@ -242,6 +292,22 @@ async function runTask(state: RunState, taskId: string, host: Host): Promise<Tas
           },
           dependencies,
           files,
+          ...(task.id.startsWith('repair-')
+            ? {
+                repair: {
+                  attempt: state.repairCount,
+                  reason: state.repairs.at(-1)?.reason ?? task.acceptance,
+                },
+                originalTasks: state.tasks
+                  .filter((item) => !item.id.startsWith('repair-'))
+                  .map((item) => ({
+                    id: item.id,
+                    title: item.title,
+                    acceptance: item.acceptance,
+                    scope: item.scope,
+                  })),
+              }
+            : {}),
         }),
         temperature: 0,
         maxTokens: 4_096,
@@ -513,9 +579,76 @@ function blockPending(state: RunState, finishedAt: string): RunState {
 function normalizeForResume(state: RunState): RunState {
   return {
     ...state,
+    repairCount: state.repairCount ?? 0,
+    repairs: state.repairs ?? [],
+    config: {
+      ...state.config,
+      maxRepairs: state.config.maxRepairs ?? 0,
+    },
     tasks: state.tasks.map((task) =>
       task.status === 'running' ? { ...task, status: 'pending' } : task,
     ),
+  };
+}
+
+function retryFailedTasks(state: RunState, host: Host): RunState {
+  const failed = state.tasks.filter((task) => task.status === 'failed');
+  const attempt = state.repairCount + 1;
+  const reason = failed.map((task) => `${task.id}: ${task.error ?? 'failed'}`).join('; ');
+  const next = note(state, host, 'warn', `retrying failed tasks (${attempt})`);
+  return {
+    ...next,
+    repairCount: attempt,
+    repairs: [
+      ...next.repairs,
+      { attempt, reason, taskIds: failed.map((task) => task.id), startedAt: host.now() },
+    ],
+    tasks: next.tasks.map((task) =>
+      task.status === 'failed'
+        ? { ...task, status: 'pending', error: undefined, finishedAt: undefined }
+        : task,
+    ),
+  };
+}
+
+function scheduleRepair(
+  state: RunState,
+  host: Host,
+  task: { id: string; title: string; dependsOn: string[]; scope: string[]; acceptance: string },
+  gate: GateResult,
+): RunState {
+  const attempt = state.repairCount + 1;
+  const next = note(state, host, 'warn', `scheduled ${task.id} after gate ${gate.name}`);
+  return {
+    ...next,
+    repairCount: attempt,
+    repairs: [
+      ...next.repairs,
+      {
+        attempt,
+        reason: `gate ${gate.name}: ${gate.detail}`,
+        taskIds: [task.id],
+        startedAt: host.now(),
+      },
+    ],
+    tasks: [
+      ...next.tasks,
+      {
+        id: task.id,
+        title: task.title,
+        dependsOn: [...task.dependsOn],
+        scope: [...task.scope],
+        acceptance: task.acceptance,
+        status: 'pending',
+      },
+    ],
+  };
+}
+
+function withHandoff(state: RunState, reason: string): RunState {
+  return {
+    ...state,
+    handoff: { owner: 'spec_owner', stop: 'human_review', reason },
   };
 }
 

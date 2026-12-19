@@ -18,6 +18,7 @@ export interface ResolvedConfig {
   paceMs: number;
   dryRun: boolean;
   localCommands: string[];
+  maxRepairs: number;
 }
 
 export function resolveConfig(
@@ -28,6 +29,7 @@ export function resolveConfig(
     commandOverrides?: string[];
     dryRun?: boolean;
     paceMs?: number;
+    maxRepairs?: number;
   },
 ): ResolvedConfig {
   const concurrency =
@@ -46,6 +48,13 @@ export function resolveConfig(
     input.mode === 'cli'
       ? commands.map((command) => ({ kind: 'command', name: command.slice(0, 80), command }))
       : [];
+  const maxRepairs = input.maxRepairs ?? spec.frontMatter.repairs ?? LIMITS.defaultRepairs;
+  if (!Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > LIMITS.maxRepairs) {
+    throw new FoundryError(
+      `repairs must be an integer from 0 to ${LIMITS.maxRepairs}`,
+      'bad_config',
+    );
+  }
   return {
     mode: input.mode,
     concurrency,
@@ -59,5 +68,6 @@ export function resolveConfig(
     paceMs: input.paceMs ?? 0,
     dryRun: input.dryRun ?? false,
     localCommands: input.mode === 'hosted' ? [...commands] : [],
+    maxRepairs,
   };
 }

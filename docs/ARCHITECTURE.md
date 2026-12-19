@@ -22,7 +22,9 @@ If the spec has no tasks, the provider drafts them. The hosted planner is the mo
 
 ## Scheduling
 
-`readyTaskIds` returns pending tasks whose dependencies succeeded. The engine takes a batch of size `concurrency`, marks them running, persists, and awaits the batch. A failed task does not retry. Dependents become `blocked`. Independent tasks still finish. The run then fails, skips gates, and still writes a patch of whatever landed.
+`readyTaskIds` returns pending tasks whose dependencies succeeded. The engine takes a batch of size `concurrency`, marks them running, persists, and awaits the batch. A failed task is retried while the repair budget remains. After the budget is gone, dependents become `blocked`. Independent tasks still finish. The run then fails, skips gates, and still writes a patch of whatever landed.
+
+A failed command or review gate can add a `repair-N` task whose scope is the original task scopes. The repair prompt includes the gate detail and the original acceptance. The budget is `repairs` in the spec, `--repairs`, or 2. Scope and patch failures do not repair. If the review detail cites text that still appears in a task acceptance, the engine records a handoff and stops. That is the rejected-marker case.
 
 Crash resume resets tasks left in `running` back to `pending` and rebuilds an empty workspace from succeeded task changes. The Durable Object sets an alarm so a dead isolate is resumed. The in-memory pump is shared by `waitUntil` and the alarm so they do not double-run.
 
@@ -30,13 +32,15 @@ Crash resume resets tasks left in `running` back to `pending` and rebuilds an em
 
 `LlmProvider.complete({ messages, temperature, maxTokens, responseFormat })`.
 
-| Id          | Transport                                                                                                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mock`      | Heuristic. No network.                                                                                                                                                                   |
-| `openai`    | `POST {base}/chat/completions` with a bearer token. Default base `https://api.openai.com/v1`, model `gpt-4o-mini`.                                                                       |
-| `anthropic` | `POST https://api.anthropic.com/v1/messages` with `x-api-key` and `anthropic-version: 2023-06-01`. Default model `claude-sonnet-4-5`. Model ids change; override with `ANTHROPIC_MODEL`. |
+| Id              | Transport                                                                                                                                                                                |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mock`          | Heuristic. No network. A repair re-emits the original mock tasks.                                                                                                                        |
+| `openai`        | `POST {base}/chat/completions` with a bearer token. Default base `https://api.openai.com/v1`, model `gpt-4o-mini`.                                                                       |
+| `anthropic`     | `POST https://api.anthropic.com/v1/messages` with `x-api-key` and `anthropic-version: 2023-06-01`. Default model `claude-sonnet-4-5`. Model ids change; override with `ANTHROPIC_MODEL`. |
+| other built-ins | Groq, OpenRouter, Together, Fireworks, DeepSeek, Mistral, xAI, Gemini, Ollama, and LM Studio use the OpenAI-compatible transport with their own base URL and key env var.                |
+| custom          | `foundry.config.json` can add another `openai` or `anthropic` endpoint. The CLI rejects private and metadata URLs. Loopback is allowed on the CLI.                                       |
 
-The CLI accepts `http://localhost` (and other loopback hosts) for OpenAI-compatible servers. Other base URLs must be `https`, without credentials, query, or hash, and must not be a metadata, private, or link-local address. DNS rebinding is not defeated: the CLI checks the URL text, not the address it later resolves to. The Worker never calls a user-supplied URL.
+The CLI accepts `http://localhost` (and other loopback hosts) for OpenAI-compatible servers, including Ollama and LM Studio. Other base URLs must be `https`, without credentials, query, or hash, and must not be a metadata, private, or link-local address. DNS rebinding is not defeated: the CLI checks the URL text, not the address it later resolves to. The Worker never calls a user-supplied URL.
 
 Prompts use `foundry.plan.v1`, `foundry.implement.v1`, and `foundry.review.v1`, with a JSON payload between `<foundry-payload>` markers. Invalid JSON fails the task or the review gate.
 
@@ -83,7 +87,7 @@ Line LCS, capped at 500 lines per file. Headers are `--- a/path` / `+++ b/path` 
 
 ## Worker data
 
-`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. The `fixture` column is 1 only when `spec.raw` is the greeting fixture. Public queries filter on that column. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, then refuses the response unless the caller is authorized or the spec is the fixture. A deleted D1 row does not make a leftover object public.
+`RunActor` keeps the full `RunState` in Durable Object storage. `start` inserts it inside a storage transaction so a retried start cannot launch a second pump. Each persist writes the object, then upserts D1. The `fixture` column is 1 only when `spec.raw` is the greeting fixture or the rejected fixture. Public queries filter on that column. Statements are kept under the D1 size limit by shrinking the indexed copy (drop the raw spec, truncate a huge patch). The run page prefers the object, then refuses the response unless the caller is authorized or the spec is the fixture. A deleted D1 row does not make a leftover object public.
 
 Retention: non-fixture rows are not kept. The hourly cron promotes rows whose stored spec is the fixture and deletes the others, erasing those objects. `scripts/purge-non-fixture.sh` does the D1 half immediately. `POST /api/admin/purge` does both, and accepts `{"ids":[...]}` so objects can be erased after the rows are already gone.
 

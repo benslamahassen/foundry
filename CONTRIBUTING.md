@@ -19,7 +19,10 @@ pnpm run format:check
 - `packages/cli` — arguments, the disk workspace, and process spawning.
 - `apps/worker` — the UI, the run actor, and the rate limiter.
 - `migrations` — D1 SQL. Don't edit a migration that has been applied; add the next one. `0002_fixture.sql` marks which rows the public site may list. `scripts/purge-non-fixture.sh` deletes the rest from D1 `foundry`.
-- `examples/greeting` — the spec the demo runs. It must match `SAMPLE_SPEC` in `packages/core/src/demo.ts`.
+- `examples/greeting` — the success fixture. It must match `SAMPLE_SPEC` in `packages/core/src/demo.ts`.
+- `examples/rejected` — the handoff fixture. It must match `REJECTED_SPEC` in `packages/core/src/demo.ts`.
+- `examples/counter` — a live-provider checkout. Seed it with `--base examples/counter`.
+- `foundry.config.json` — optional CLI provider defaults and custom endpoints. Do not commit API keys.
 
 ## Commits
 

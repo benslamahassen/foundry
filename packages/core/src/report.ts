@@ -19,6 +19,8 @@ export interface ReportState {
   }[];
   gates: readonly { name: string; status: string; detail: string }[];
   config: { localCommands: readonly string[] };
+  repairs?: readonly { attempt: number; reason: string; taskIds: readonly string[] }[];
+  handoff?: { owner: string; stop: string; reason: string };
 }
 
 export function renderReport(state: ReportState): string {
@@ -34,6 +36,10 @@ export function renderReport(state: ReportState): string {
     `- Updated: ${state.updatedAt}`,
   ];
   if (state.error) lines.push(`- Error: ${state.error}`);
+  if (state.handoff) {
+    lines.push(`- Handoff: ${state.handoff.stop} (${state.handoff.owner})`);
+    lines.push(`- Handoff reason: ${state.handoff.reason}`);
+  }
   lines.push('', '## Tasks', '');
   if (state.tasks.length === 0) lines.push('No tasks were planned.');
   for (const task of state.tasks) {
@@ -46,6 +52,15 @@ export function renderReport(state: ReportState): string {
     );
     if (task.summary) lines.push('', task.summary);
     if (task.error) lines.push('', `Error: ${task.error}`);
+    lines.push('');
+  }
+  if (state.repairs && state.repairs.length > 0) {
+    lines.push('## Repairs', '');
+    for (const repair of state.repairs) {
+      lines.push(
+        `- Attempt ${repair.attempt}: ${repair.reason} (${repair.taskIds.join(', ') || 'none'})`,
+      );
+    }
     lines.push('');
   }
   lines.push('## Gates', '');

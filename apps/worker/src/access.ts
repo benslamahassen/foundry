@@ -1,4 +1,4 @@
-import { isFixtureSpec, SAMPLE_SPEC } from '@foundry/core';
+import { fixtureIdFor, isFixtureSpec, publicFixtureSpec, SAMPLE_SPEC } from '@foundry/core';
 
 export async function bearerAuthorized(
   header: string | null,
@@ -21,11 +21,16 @@ export async function bearerAuthorized(
 
 export function publicDemoSpec(body: string): string | null {
   const params = new URLSearchParams(body);
-  const keys = [...params.keys()];
-  if (!keys.includes('spec')) return SAMPLE_SPEC;
+  const fixture = params.get('fixture');
   const spec = params.get('spec');
-  if (spec && isFixtureSpec(spec)) return SAMPLE_SPEC;
-  return null;
+  if (spec) {
+    const id = fixtureIdFor(spec);
+    if (!id) return null;
+    if (fixture && fixture !== id) return null;
+    return publicFixtureSpec(id);
+  }
+  if (!params.has('fixture') && !params.has('spec')) return SAMPLE_SPEC;
+  return publicFixtureSpec(fixture);
 }
 
 export function publiclyVisible(raw: string | undefined, authorized: boolean): boolean {

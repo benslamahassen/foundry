@@ -1,4 +1,11 @@
-import { layoutTasks, parseSpec, SAMPLE_SPEC, type RunState, type TaskState } from '@foundry/core';
+import {
+  layoutTasks,
+  parseSpec,
+  PUBLIC_FIXTURES,
+  SAMPLE_SPEC,
+  type RunState,
+  type TaskState,
+} from '@foundry/core';
 import type { RunListItem } from './store.js';
 
 const STATUSES = new Set([
@@ -21,7 +28,7 @@ export const DEMO_ERRORS: Record<string, string> = {
   rate_limited: 'Too many runs from this network. Try again in a little while.',
   unavailable: 'Foundry could not start that run. Try again in a moment.',
   rejected: 'The spec was rejected. Check the format and try again.',
-  forbidden: 'The public demo only runs the greeting fixture.',
+  forbidden: 'The public demo only runs a published fixture.',
   cycle: 'The task graph has a cycle.',
   scope_overlap: 'Two tasks share a scope and need a dependency between them.',
   bad_path: 'A path in the spec is not allowed.',
@@ -56,7 +63,7 @@ export function renderHome(input: { runs: RunListItem[] | null; error: string | 
         <h1>A spec goes in. A verified patch comes out.</h1>
         <p class="lede">Deterministic mock; the hosted demo does not run test commands or open a PR.</p>
         <div class="actions">
-          <a class="button" href="/demo">Run the greeting fixture</a>
+          <a class="button" href="/demo">Run a fixture</a>
           <a class="button ghost" href="/runs">Fixture runs</a>
         </div>
       </section>
@@ -77,7 +84,7 @@ export function renderHome(input: { runs: RunListItem[] | null; error: string | 
       <section>
         <div class="section-head">
           <h2>Greeting spec</h2>
-          <p>The public pages run and list this fixture only. Free-form specs are not accepted here.</p>
+          <p>The public pages run and list the greeting and rejected fixtures. Free-form specs are not accepted here.</p>
         </div>
         <div class="panel">${graph}</div>
       </section>
@@ -95,16 +102,23 @@ export function renderDemo(errorCode: string | null): string {
     title: 'Demo · Foundry',
     body: `<main class="narrow">
       <p class="kicker">demo</p>
-      <h1>Greeting fixture</h1>
-      <p class="lede">Deterministic mock; the hosted demo does not run test commands or open a PR. This form does not accept a spec. It runs the greeting fixture below, and the public run list shows only that fixture.</p>
+      <h1>Published fixtures</h1>
+      <p class="lede">Deterministic mock; the hosted demo does not run test commands or open a PR. This form does not accept a spec. Pick a fixture. The public run list shows only these fixtures.</p>
       ${message ? `<p class="banner" role="alert">${escapeHtml(message)}</p>` : ''}
-      <pre class="code">${escapeHtml(SAMPLE_SPEC)}</pre>
-      <form method="post" action="/demo">
-        <div class="actions">
-          <button class="button" type="submit">Run the greeting fixture</button>
-          <a class="button ghost" href="/">Cancel</a>
-        </div>
-      </form>
+      ${PUBLIC_FIXTURES.map(
+        (fixture) => `<section>
+        <h2>${escapeHtml(fixture.id)}</h2>
+        <p>${escapeHtml(fixture.summary)}</p>
+        <pre class="code">${escapeHtml(fixture.spec)}</pre>
+        <form method="post" action="/demo">
+          <input type="hidden" name="fixture" value="${escapeHtml(fixture.id)}">
+          <div class="actions">
+            <button class="button" type="submit">Run the ${escapeHtml(fixture.id)} fixture</button>
+          </div>
+        </form>
+      </section>`,
+      ).join('')}
+      <p><a class="button ghost" href="/">Cancel</a></p>
     </main>`,
   });
 }
@@ -127,8 +141,8 @@ export function renderRuns(input: { runs: RunListItem[] | null; error: string | 
     title: 'Runs · Foundry',
     robots: 'noindex',
     body: `<main>
-      <div class="section-head"><h1>Fixture runs</h1><a class="button" href="/demo">Run the fixture</a></div>
-      <p class="lede">This list is the greeting fixture only. Other specs are not stored on the public site.</p>
+      <div class="section-head"><h1>Fixture runs</h1><a class="button" href="/demo">Run a fixture</a></div>
+      <p class="lede">This list is the greeting and rejected fixtures only. Other specs are not stored on the public site.</p>
       ${body}
     </main>`,
   });
@@ -187,6 +201,7 @@ export function renderRun(state: RunState): string {
         <div><dt>Updated</dt><dd data-updated><time datetime="${escapeHtml(state.updatedAt)}">${escapeHtml(state.updatedAt)}</time></dd></div>
       </dl>
       ${state.error ? `<p class="banner" data-run-error>${escapeHtml(state.error)}</p>` : '<p class="banner hidden" data-run-error></p>'}
+      ${state.handoff ? `<p class="note">Handoff: ${escapeHtml(state.handoff.reason)}. A person needs to resolve this before another run.</p>` : ''}
       ${local}
       <section>
         <h2>Graph</h2>

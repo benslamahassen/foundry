@@ -28,6 +28,8 @@ export function redact(text: string): string {
   return text
     .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}/g, 'sk-ant-***')
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
+    .replace(/\bgsk_[A-Za-z0-9_-]{8,}/g, 'gsk_***')
+    .replace(/\bAIza[A-Za-z0-9_-]{8,}/g, 'AIza***')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{6,}/gi, 'Bearer ***')
     .replace(/\b(api[_-]?key|token|secret|authorization)\b\s*[:=]\s*\S+/gi, '$1=***');
 }

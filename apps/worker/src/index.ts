@@ -170,7 +170,7 @@ async function postDemo(request: Request, env: Env): Promise<Response> {
     assertType(request, 'application/x-www-form-urlencoded');
     const markdown = publicDemoSpec(await readLimited(request, BODY_LIMIT));
     if (!markdown)
-      throw new FoundryError('the public demo only runs the greeting fixture', 'forbidden');
+      throw new FoundryError('the public demo only runs a published fixture', 'forbidden');
     const id = await start(env, markdown);
     return redirect(`/runs/${id}`);
   } catch (error) {

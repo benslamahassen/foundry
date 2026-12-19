@@ -9,8 +9,8 @@ Report a vulnerability privately through [GitHub security advisories](https://gi
 `https://foundry.codebyben.dev` is a public demo.
 
 - It constructs only `MockProvider`. A Worker secret cannot switch it onto a visitor-supplied model or URL.
-- `/demo` and `/runs` are fixture-only. The form does not accept a spec. `POST /demo` runs the greeting fixture, or rejects the body when a `spec` field is present and is not that fixture. `GET /runs` and `GET /api/runs` return rows with `fixture = 1` only.
-- A run that is not the greeting fixture is not shown on the public pages, including when the Durable Object still has it. The response is the same 404 as a missing id.
+- `/demo` and `/runs` are fixture-only. The form does not accept a spec. `POST /demo` runs the greeting fixture or the rejected fixture, or rejects the body when a `spec` field is present and is not one of those fixtures. `GET /runs` and `GET /api/runs` return rows with `fixture = 1` only.
+- A run that is not a published fixture is not shown on the public pages, including when the Durable Object still has it. The response is the same 404 as a missing id.
 - `POST /api/runs` accepts exactly `{"spec":"..."}` and requires `Authorization: Bearer` matching the `FOUNDRY_ACCESS_TOKEN` Worker secret. If that secret is unset, the route returns 401. Those runs are omitted from the public list and are deleted by the hourly retention job.
 - Non-fixture rows are not retained. `scripts/purge-non-fixture.sh` deletes them from D1. `POST /api/admin/purge` with the same bearer token erases the matching Durable Objects. Apply `migrations/0002_fixture.sql` before the script.
 - Command lines in the fixture are recorded and are not executed.

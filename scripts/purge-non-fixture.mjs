@@ -13,7 +13,9 @@ export function normalizeSpecText(markdown) {
 }
 
 export function planPurge(rows, fixtureSpec) {
-  const fixture = normalizeSpecText(fixtureSpec);
+  const fixtures = (Array.isArray(fixtureSpec) ? fixtureSpec : [fixtureSpec]).map((spec) =>
+    normalizeSpecText(spec),
+  );
   const keep = [];
   const drop = [];
   for (const row of rows) {
@@ -25,7 +27,7 @@ export function planPurge(rows, fixtureSpec) {
     } catch {
       raw = '';
     }
-    if (raw && normalizeSpecText(raw) === fixture) keep.push(row.id);
+    if (raw && fixtures.includes(normalizeSpecText(raw))) keep.push(row.id);
     else drop.push(row.id);
   }
   return { keep, drop };
@@ -89,7 +91,10 @@ export function rowsFromWranglerJson(stdout) {
 async function main() {
   const args = parsePurgeArgs(process.argv.slice(2));
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const fixtureSpec = await readFile(path.join(root, 'examples', 'greeting', 'SPEC.md'), 'utf8');
+  const fixtureSpec = await Promise.all([
+    readFile(path.join(root, 'examples', 'greeting', 'SPEC.md'), 'utf8'),
+    readFile(path.join(root, 'examples', 'rejected', 'SPEC.md'), 'utf8'),
+  ]);
   const location = args.remote ? '--remote' : '--local';
   const selected = await wrangler([
     'd1',

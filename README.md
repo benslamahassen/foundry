@@ -18,7 +18,7 @@ The check validates a recorded example. The patch itself failed review. Open [th
 - **Checks.** The deterministic scope and patch checks pass. The mock reviewer rejects the required marker. The engine records `failed` and keeps the diff.
 - **Human review.** Stop without automatic retries. Ask the spec owner to resolve the conflict before starting another run. Removing the marker silently would violate the spec.
 
-The [validator](scripts/rejected-workflow.mjs) checks the fixed v1 format and exits nonzero on a mismatch. It never runs a task, command gate or model. The handoff to a human is documented policy. The engine does not dispatch a review or resume a run.
+The [validator](scripts/rejected-workflow.mjs) checks the fixed v1 format and exits nonzero on a mismatch. It never runs a task, command gate or model. The engine applies the same stop: a review that rejects text the spec still requires does not schedule a repair.
 
 This Foundry-specific example takes inspiration from the [Open Factory Spec](https://www.warp.dev/open-source/open-factory-spec). It makes no compatibility claim. The hosted mock does not run test commands or open pull requests.
 
@@ -45,6 +45,7 @@ gate patch  passed
 gate review  failed
   request_changes: the patch contains FIXME(foundry).
 error gate review failed
+handoff review rejected FIXME(foundry), which the spec still requires
 ```
 
 Reviewer decision: `request_changes`. Reason: the patch contains `FIXME(foundry)`. Scope and patch gates passed. The run failed. The patch it still writes:
@@ -85,7 +86,22 @@ gate node --test  passed
 gate review  passed
 ```
 
-`node --test` passed on the generated files. The site at [https://foundry.codebyben.dev](https://foundry.codebyben.dev) is deployed from commit `45348cc` (`45348ccbdf76bb5c5a1426c3d0e1da45251432ee`). This revision is not on that site until you deploy it. The public pages run and list the greeting fixture only.
+A successful run also prints `next foundry pr --out <run-dir>`. `node --test` passed on the generated files. The site at [https://foundry.codebyben.dev](https://foundry.codebyben.dev) is deployed from commit `45348cc` (`45348ccbdf76bb5c5a1426c3d0e1da45251432ee`). This revision is not on that site until you deploy it. After deploy, the public pages run and list the greeting fixture and the rejected fixture.
+
+## Live providers and a real checkout
+
+Copy [examples/foundry.config.example.json](examples/foundry.config.example.json) to `foundry.config.json` if you want a default provider or a custom endpoint. Then:
+
+```bash
+pnpm foundry providers
+export OPENAI_API_KEY=...
+pnpm foundry run examples/counter/SPEC.md --provider openai --base examples/counter
+pnpm foundry pr --out .foundry/runs/<id> --local
+```
+
+`examples/counter` is a tiny existing module. `--base` seeds the files in scope. The mock provider cannot implement that acceptance. `foundry providers` lists built-in ids (`openai`, `anthropic`, `groq`, `openrouter`, `together`, `fireworks`, `deepseek`, `mistral`, `xai`, `gemini`, `ollama`, `lmstudio`) and whether the matching key is set. It never prints the key.
+
+A custom provider is an OpenAI-compatible or Anthropic endpoint in `foundry.config.json`. The CLI checks the base URL the same way it checks the built-in hosts. `foundry pr --local` applies a successful patch on a new branch and commits it. Without `--local`, the CLI pushes `origin` and opens a pull request with `gh`.
 
 ## Architecture
 
@@ -130,7 +146,7 @@ pnpm foundry plan examples/greeting/SPEC.md
 pnpm dev   # http://localhost:8787
 ```
 
-A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` from the environment. The hosted site never accepts a provider key.
+A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read their own key from the environment, or `FOUNDRY_API_KEY`. The hosted site never accepts a provider key.
 
 ## Cloudflare resources
 
@@ -143,7 +159,7 @@ pnpm exec wrangler d1 migrations apply foundry --remote
 bash scripts/purge-non-fixture.sh --remote --yes
 ```
 
-The script keeps rows whose stored spec is the greeting fixture, deletes every other row, and writes `.wrangler/purge-ids.json`. That file is the body for erasing the matching Durable Objects after this revision is deployed:
+The script keeps rows whose stored spec is the greeting fixture or the rejected fixture, deletes every other row, and writes `.wrangler/purge-ids.json`. That file is the body for erasing the matching Durable Objects after this revision is deployed:
 
 ```bash
 pnpm exec wrangler secret put FOUNDRY_ACCESS_TOKEN
@@ -176,7 +192,9 @@ Do not put provider API keys on the Worker. The public site constructs only the 
 
 **The hosted demo does not run shell commands or open a PR.** Workers do not `spawn` a visitor command and do not `eval` generated code. Hosted gates are scope, patch round-trip, and the mock review. Command lines from the fixture are recorded as not executed.
 
-**Public pages are fixture-only.** `/demo` runs the greeting spec and ignores any other spec. `/runs` and `GET /api/runs` list `fixture = 1` only. A run whose spec is not that fixture is not shown. Free-form `POST /api/runs` requires `Authorization: Bearer` matching `FOUNDRY_ACCESS_TOKEN`. A warning is not the control.
+**Public pages are fixture-only.** `/demo` runs the greeting spec or the rejected spec and ignores any other spec. `/runs` and `GET /api/runs` list `fixture = 1` only. A run whose spec is not a published fixture is not shown. Free-form `POST /api/runs` requires `Authorization: Bearer` matching `FOUNDRY_ACCESS_TOKEN`. A warning is not the control.
+
+**Repair, then a person.** A failed task, command gate, or review can schedule a bounded repair. The default budget is 2 extra attempts. `repairs: 0` in the spec turns that off. If review rejects text the spec still requires, the run stops and records a handoff. It does not strip the requirement to get an approve.
 
 **The mock provider is a heuristic, not a fake LLM.** Explicit tasks skip planning. Implementation accepts a tiny function DSL and emits `.mjs` that `node --test` can run. Unsupported acceptance fails the task.
 
@@ -184,10 +202,8 @@ Do not put provider API keys on the Worker. The public site constructs only the 
 
 ## Roadmap
 
-- Closed-loop repair: a failed gate should schedule a follow-up task instead of ending the run.
 - Cloudflare Workflows for runs that need durable, multi-minute steps.
 - A sandbox for hosted command gates, instead of skipping them.
-- Opening the patch as a GitHub pull request from the CLI.
 - Streaming logs, rather than a one-second poll.
 
 ## License
