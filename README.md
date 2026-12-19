@@ -92,7 +92,7 @@ gate review  passed
 
 A successful run also prints `next foundry pr --out <run-dir>`. `node --test` passed on the generated files. The run directory also contains `run.json`.
 
-The public host is [https://foundry.codebyben.dev](https://foundry.codebyben.dev). On 2026-12-19 that hostname returned HTTP 200. `GET /api/health` returned `{"ok":true,"provider":"mock"}`. The Cloudflare account lists `foundry.codebyben.dev` as a Workers custom domain for the `foundry` Worker. `workers.dev` stays disabled: the Worker subdomain is off, and a request to that hostname returned HTTP 404. The deploy job on `main` fails when `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is unset, so a later push does not deploy itself while those secrets are missing. The last Worker upload was 2026-12-19. The hourly cleanup cron is documented as a comment in `wrangler.jsonc` and is not installed: the Worker has no cron schedules, and this Cloudflare account is already at the Workers Free limit of 5 cron triggers. The hosted demo stays mock-only: it does not run test commands or open a pull request. The public run list currently has no fixture runs. The catalog page is [https://codebyben.dev/foundry](https://codebyben.dev/foundry).
+The public host is [https://foundry.codebyben.dev](https://foundry.codebyben.dev). On 2026-12-19 that hostname returned HTTP 200. `GET /api/health` returned `{"ok":true,"provider":"mock"}`. The Cloudflare account lists `foundry.codebyben.dev` as a Workers custom domain for the `foundry` Worker. `workers.dev` stays disabled: the Worker subdomain is off, and a request to that hostname returned HTTP 404. Workers Builds publishes main. The last Worker upload was 2026-12-19. The hourly cleanup cron is documented as a comment in `wrangler.jsonc` and is not installed: the Worker has no cron schedules, and this Cloudflare account is already at the Workers Free limit of 5 cron triggers. The hosted demo stays mock-only: it does not run test commands or open a pull request. The public run list currently has no fixture runs. The catalog page is [https://codebyben.dev/foundry](https://codebyben.dev/foundry).
 
 ## Live providers and a real checkout
 
@@ -179,14 +179,7 @@ curl -sS -X POST https://foundry.codebyben.dev/api/admin/purge \
 
 If the token is unset, `POST /api/runs` and `POST /api/admin/purge` return 401. An hourly cron promotes fixture rows and deletes the rest, and erases those objects. Non-fixture rows are not retained.
 
-GitHub Actions deploys only when these repository secrets are set. A docs change does not deploy the Worker.
-
-| Secret                  | Used for                                                    |
-| ----------------------- | ----------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Workers deploy, D1 migrations, and the `codebyben.dev` zone |
-| `CLOUDFLARE_ACCOUNT_ID` | The account that owns the Worker                            |
-
-`.github/workflows/deploy.yml` deploys with `cloudflare/wrangler-action` and then runs `wrangler d1 migrations apply foundry --remote`. If either secret is missing, the workflow fails.
+Workers Builds publishes main. A docs change does not deploy the Worker.
 
 The checked-in Worker route is `foundry.codebyben.dev` with `custom_domain: true`, and `workers_dev` is false in `wrangler.jsonc`. The Worker on the account has `workers.dev` disabled. On 2026-12-19 `foundry.codebyben.dev` was listed among the account's Workers custom domains and returned HTTP 200.
 
