@@ -58,7 +58,7 @@ describe('pages', () => {
     expect(page).not.toContain('<img src=x');
     expect(page).toContain('&lt;script&gt;');
     expect(page).toContain('https://codebyben.dev');
-    expect(page).toContain('https://github.com/benslamahassen/foundry');
+    expect(page).toContain('https://github.com/codebyben001/foundry');
     expect(page).toContain('node --test');
     expect(page).not.toContain('http-equiv="refresh"');
     const hostile = renderDemo('<script>alert(1)</script>');

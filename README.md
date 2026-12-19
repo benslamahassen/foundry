@@ -1,6 +1,6 @@
 # Foundry
 
-Inspect a patch that meets the spec but fails review. From the repository root, use Node.js 22.6 or later to validate the example offline. No install or API key is needed.
+Foundry turns a markdown spec into a task graph, a patch, and a report. Start by inspecting a patch that meets the spec but fails review. From the repository root, use Node.js 22.6 or later to validate the example offline. No install or API key is needed.
 
 ```bash
 node scripts/rejected-workflow.mjs
@@ -86,7 +86,9 @@ gate node --test  passed
 gate review  passed
 ```
 
-A successful run also prints `next foundry pr --out <run-dir>`. `node --test` passed on the generated files. The site at [https://foundry.codebyben.dev](https://foundry.codebyben.dev) is deployed from commit `45348cc` (`45348ccbdf76bb5c5a1426c3d0e1da45251432ee`). This revision is not on that site until you deploy it. After deploy, the public pages run and list the greeting fixture and the rejected fixture.
+A successful run also prints `next foundry pr --out <run-dir>`. `node --test` passed on the generated files. The run directory also contains `run.json`.
+
+The intended public host is [https://foundry.codebyben.dev](https://foundry.codebyben.dev). On 2026-12-19 that hostname returned HTTP 500, `workers.dev` was disabled for the `foundry` Worker, and the hostname was not attached as a Workers custom domain. The deploy job on `main` skipped because `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` were unset. This revision is not on a public Foundry site until you deploy it and attach the route. After that deploy, the public pages should run and list the greeting fixture and the rejected fixture. The hosted demo stays mock-only: it does not run test commands or open a pull request. The catalog page is [https://codebyben.dev/foundry](https://codebyben.dev/foundry).
 
 ## Live providers and a real checkout
 
@@ -112,7 +114,7 @@ flowchart LR
   cli["foundry CLI"]
   actor["Run Durable Object"]
   core["Core engine"]
-  providers["mock / OpenAI-compatible / Anthropic"]
+  providers["mock, named providers, custom endpoints"]
   d1[("D1 run history")]
   disk["Workspace, patch, report"]
 
@@ -139,14 +141,16 @@ pnpm run build
 pnpm foundry demo
 ```
 
-`demo` forces the mock provider and writes `.foundry/runs/<id>/` with `workspace/`, `patch.diff`, and `report.md`. The greeting spec's `node --test` gate runs for real, on your machine.
+`demo` forces the mock provider and writes `.foundry/runs/<id>/` with `workspace/`, `patch.diff`, `report.md`, and `run.json`. The greeting spec's `node --test` gate runs for real, on your machine.
 
 ```bash
 pnpm foundry plan examples/greeting/SPEC.md
 pnpm dev   # http://localhost:8787
 ```
 
-A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read their own key from the environment, or `FOUNDRY_API_KEY`. The hosted site never accepts a provider key.
+A spec can name its own tasks, or only its requirements. Explicit tasks become the graph. Otherwise the selected provider drafts one task per requirement. Front matter may set `provider`, `concurrency` (1–8), `repairs` (0–4, default 2), and `commands`. The mock provider implements a small acceptance DSL, documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Live providers read their own key from the environment, or `FOUNDRY_API_KEY`. The hosted site never accepts a provider key.
+
+`foundry pr --out <run-dir>` reads `run.json` from a successful run. `--local` commits on a new branch. Without `--local`, the CLI pushes `origin` and opens a pull request with `gh`. `--draft` opens that pull request as a draft. A failed run is refused unless you pass `--force`.
 
 ## Cloudflare resources
 
@@ -171,7 +175,7 @@ curl -sS -X POST https://foundry.codebyben.dev/api/admin/purge \
 
 If the token is unset, `POST /api/runs` and `POST /api/admin/purge` return 401. An hourly cron promotes fixture rows and deletes the rest, and erases those objects. Non-fixture rows are not retained.
 
-GitHub Actions deploys only when these repository secrets are set. This change does not deploy.
+GitHub Actions deploys only when these repository secrets are set. A docs change does not deploy the Worker.
 
 | Secret                  | Used for                                                    |
 | ----------------------- | ----------------------------------------------------------- |
@@ -180,7 +184,7 @@ GitHub Actions deploys only when these repository secrets are set. This change d
 
 `.github/workflows/deploy.yml` deploys with `cloudflare/wrangler-action` and then runs `wrangler d1 migrations apply foundry --remote`. If either secret is missing, the workflow logs a skip and exits successfully.
 
-The Worker route is `foundry.codebyben.dev` with `custom_domain: true`. `workers_dev` is also enabled.
+The checked-in Worker route is `foundry.codebyben.dev` with `custom_domain: true`, and `workers_dev` is true in `wrangler.jsonc`. The Worker currently on the account has `workers.dev` disabled, and that hostname was not listed among the account's Workers custom domains on 2026-12-19.
 
 Do not put provider API keys on the Worker. The public site constructs only the mock provider. `FOUNDRY_ACCESS_TOKEN` is a Worker secret, not a GitHub secret.
 
@@ -210,4 +214,4 @@ Do not put provider API keys on the Worker. The public site constructs only the 
 
 MIT. See [LICENSE](LICENSE).
 
-[codebyben.dev](https://codebyben.dev) · [GitHub](https://github.com/benslamahassen/foundry)
+[codebyben.dev](https://codebyben.dev) · [GitHub](https://github.com/codebyben001/foundry)

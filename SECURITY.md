@@ -2,11 +2,11 @@
 
 ## Reporting
 
-Report a vulnerability privately through [GitHub security advisories](https://github.com/benslamahassen/foundry/security/advisories/new) for this repository. Please include a reproduction and the version or commit. Do not open a public issue for an unfixed vulnerability.
+Report a vulnerability privately through [GitHub security advisories](https://github.com/codebyben001/foundry/security/advisories/new) for this repository. Please include a reproduction and the version or commit. Do not open a public issue for an unfixed vulnerability.
 
 ## Hosted demo
 
-`https://foundry.codebyben.dev` is a public demo.
+`https://foundry.codebyben.dev` is the intended public demo. The controls below describe that Worker. They do not mean the hostname is currently reachable.
 
 - It constructs only `MockProvider`. A Worker secret cannot switch it onto a visitor-supplied model or URL.
 - `/demo` and `/runs` are fixture-only. The form does not accept a spec. `POST /demo` runs the greeting fixture or the rejected fixture, or rejects the body when a `spec` field is present and is not one of those fixtures. `GET /runs` and `GET /api/runs` return rows with `fixture = 1` only.
