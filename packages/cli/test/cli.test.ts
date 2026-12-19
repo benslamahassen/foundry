@@ -1,10 +1,14 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DiskWorkspace } from '../src/disk.js';
 import { main, type CliIo } from '../src/main.js';
+
+const exec = promisify(execFile);
 
 function io(cwd: string): CliIo & { out: string; err: string } {
   const sink = { out: '', err: '' };
@@ -32,6 +36,8 @@ describe('foundry cli', () => {
     const help = io(cwd);
     expect(await main(['help'], help)).toBe(0);
     expect(help.out).toContain('foundry run');
+    expect(help.out).toContain('foundry pr');
+    expect(help.out).toContain('foundry providers');
     const bad = io(cwd);
     expect(await main(['explode'], bad)).toBe(2);
     expect(bad.err).toContain('unknown command');
@@ -98,5 +104,63 @@ describe('foundry cli', () => {
     await expect(workspace.write('link.txt', 'owned')).rejects.toThrow(/symlink/);
     await expect(readFile(path.join(outside, 'secret.txt'), 'utf8')).rejects.toThrow();
     await expect(workspace.write('../secret.txt', 'owned')).rejects.toThrow(/path/);
+  });
+
+  it('lists built-in providers without printing keys', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'foundry-providers-'));
+    const stream = io(cwd);
+    stream.env.GROQ_API_KEY = 'gsk_secretvalue';
+    expect(await main(['providers'], stream)).toBe(0);
+    expect(stream.out).toContain('mock');
+    expect(stream.out).toContain('groq');
+    expect(stream.out).toContain('ollama');
+    expect(stream.out).not.toContain('gsk_secretvalue');
+    expect(stream.out).toMatch(/groq\s+ready/);
+  });
+
+  it('loads a custom OpenAI-compatible provider from foundry.config.json', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'foundry-custom-'));
+    await writeFile(
+      path.join(cwd, 'foundry.config.json'),
+      JSON.stringify({
+        providers: {
+          'my-gateway': {
+            kind: 'openai',
+            baseUrl: 'https://llm.example.com/v1',
+            apiKeyEnv: 'MY_GATEWAY_KEY',
+            model: 'custom-model',
+          },
+        },
+      }),
+    );
+    const listed = io(cwd);
+    expect(await main(['providers'], listed)).toBe(0);
+    expect(listed.out).toContain('my-gateway');
+    await writeFile(
+      path.join(cwd, 'spec.md'),
+      '---\nprovider: my-gateway\n---\n# Hi\n\n## Requirements\n\n- Say hello.\n',
+    );
+    const missing = io(cwd);
+    expect(await main(['run', 'spec.md'], missing)).toBe(2);
+    expect(missing.err).toContain('MY_GATEWAY_KEY');
+  });
+
+  it('commits a successful patch on a local branch', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'foundry-pr-'));
+    await exec('git', ['init'], { cwd });
+    await exec('git', ['config', 'user.name', 'Foundry Test'], { cwd });
+    await exec('git', ['config', 'user.email', 'foundry@test'], { cwd });
+    await writeFile(path.join(cwd, 'README.md'), 'base\n');
+    await exec('git', ['add', 'README.md'], { cwd });
+    await exec('git', ['commit', '-m', 'init'], { cwd });
+    const demo = io(cwd);
+    expect(await main(['demo', '--out', 'out'], demo)).toBe(0);
+    const pr = io(cwd);
+    expect(await main(['pr', '--out', 'out', '--local'], pr)).toBe(0);
+    expect(pr.out).toContain('committed foundry/');
+    const branch = (await exec('git', ['branch', '--show-current'], { cwd })).stdout.trim();
+    expect(branch.startsWith('foundry/')).toBe(true);
+    const greet = await readFile(path.join(cwd, 'src', 'greet.mjs'), 'utf8');
+    expect(greet).toContain('export function greet');
   });
 });

@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   createInitialState,
-  createProvider,
   executeRun,
   FoundryError,
   isFoundryError,
@@ -18,11 +17,13 @@ import {
   splitCommand,
   type CommandRunner,
   type Host,
-  type LlmProvider,
   type RunState,
 } from '@foundry/core';
 import { HELP, parseArgs } from './args.js';
+import { loadFileConfig } from './configfile.js';
 import { DiskWorkspace, readBaseFiles } from './disk.js';
+import { openPullRequest } from './pr.js';
+import { listProviders, resolveCliProvider } from './providers.js';
 
 export interface CliIo {
   cwd: string;
@@ -42,6 +43,8 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     if (args.command === 'demo') {
       return await runMarkdown(SAMPLE_SPEC, args, io, 'demo');
     }
+    if (args.command === 'providers') return await printProviders(args, io);
+    if (args.command === 'pr') return await runPr(args, io);
     const specPath = args.specPath;
     if (!specPath) throw new FoundryError('missing spec path', 'usage');
     const markdown = await readFile(path.resolve(io.cwd, specPath), 'utf8');
@@ -51,10 +54,38 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     return await runMarkdown(markdown, args, io, 'run');
   } catch (error) {
     io.stderr(`${redact(error instanceof Error ? error.message : 'foundry failed')}\n`);
-    return isFoundryError(error) && (error.code === 'usage' || error.code === 'missing_api_key')
+    return isFoundryError(error) &&
+      (error.code === 'usage' || error.code === 'missing_api_key' || error.code === 'bad_provider')
       ? 2
       : 1;
   }
+}
+
+async function printProviders(args: ReturnType<typeof parseArgs>, io: CliIo): Promise<number> {
+  const file = await loadFileConfig(io.cwd);
+  const rows = listProviders(file, io.env);
+  if (args.json) {
+    io.stdout(`${JSON.stringify({ providers: rows }, null, 2)}\n`);
+    return 0;
+  }
+  for (const row of rows) {
+    io.stdout(`${row.id.padEnd(12)} ${row.ready ? 'ready' : 'missing'}  ${row.detail}\n`);
+  }
+  return 0;
+}
+
+async function runPr(args: ReturnType<typeof parseArgs>, io: CliIo): Promise<number> {
+  const outDir = path.resolve(io.cwd, args.out ?? '');
+  if (!args.out) throw new FoundryError('pr needs --out <run-dir>', 'usage');
+  return openPullRequest({
+    cwd: io.cwd,
+    outDir,
+    ...(args.title ? { title: args.title } : {}),
+    local: args.local || args.dryRun,
+    draft: args.draft,
+    force: args.force,
+    stdout: io.stdout,
+  });
 }
 
 async function printPlan(
@@ -63,10 +94,18 @@ async function printPlan(
   io: CliIo,
 ): Promise<number> {
   const spec = parseSpec(markdown);
+  const file = await loadFileConfig(io.cwd);
   const provider =
     spec.tasks.length > 0
       ? new MockProvider()
-      : providerFor(args, spec.frontMatter.provider, io.env);
+      : resolveCliProvider({
+          requested: args.provider,
+          specProvider: spec.frontMatter.provider,
+          file,
+          env: io.env,
+          model: args.model,
+          baseUrl: args.baseUrl,
+        }).provider;
   const tasks = await planSpec(spec, provider, io.signal);
   if (args.json) {
     io.stdout(`${JSON.stringify({ title: spec.title, tasks }, null, 2)}\n`);
@@ -87,12 +126,27 @@ async function runMarkdown(
   label: 'run' | 'demo',
 ): Promise<number> {
   const spec = parseSpec(markdown);
-  const provider = providerFor(args, label === 'demo' ? 'mock' : spec.frontMatter.provider, io.env);
+  const file = await loadFileConfig(io.cwd);
+  const resolved = resolveCliProvider({
+    requested: args.provider,
+    specProvider: spec.frontMatter.provider,
+    file,
+    env: io.env,
+    model: args.model,
+    baseUrl: args.baseUrl,
+    forceMock: label === 'demo',
+  });
+  const provider = resolved.provider;
   const commandOverrides = args.commands.length > 0 ? args.commands : undefined;
   const config = resolveConfig(spec, {
     mode: 'cli',
     ...(args.concurrency !== undefined ? { concurrency: args.concurrency } : {}),
     ...(commandOverrides ? { commandOverrides } : {}),
+    ...(args.repairs !== undefined
+      ? { maxRepairs: args.repairs }
+      : file.repairs !== undefined
+        ? { maxRepairs: file.repairs }
+        : {}),
     dryRun: args.dryRun,
   });
   const id = crypto.randomUUID();
@@ -106,7 +160,7 @@ async function runMarkdown(
     now,
     spec,
     mode: 'cli',
-    providerId: provider.id,
+    providerId: resolved.id,
     config,
   });
   let lastLine = '';
@@ -135,6 +189,22 @@ async function runMarkdown(
   const final = await executeRun(state, host);
   await writeFile(path.join(root, 'patch.diff'), final.patch, 'utf8');
   await writeFile(path.join(root, 'report.md'), final.report, 'utf8');
+  await writeFile(
+    path.join(root, 'run.json'),
+    `${JSON.stringify(
+      {
+        id: final.id,
+        status: final.status,
+        title: final.spec.title,
+        provider: final.providerId,
+        handoff: final.handoff ?? null,
+        patch: 'patch.diff',
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
+  );
   const summary = publicSummary(final, {
     workspace: args.dryRun ? null : path.relative(io.cwd, workspaceDir) || '.',
     patch: path.relative(io.cwd, path.join(root, 'patch.diff')) || 'patch.diff',
@@ -143,43 +213,6 @@ async function runMarkdown(
   if (args.json) io.stdout(`${JSON.stringify(summary, null, 2)}\n`);
   else io.stdout(formatSummary(summary));
   return final.status === 'succeeded' ? 0 : 1;
-}
-
-function providerFor(
-  args: ReturnType<typeof parseArgs>,
-  specProvider: 'mock' | 'openai' | 'anthropic' | undefined,
-  env: Record<string, string | undefined>,
-): LlmProvider {
-  const kind =
-    args.provider ??
-    specProvider ??
-    (env.FOUNDRY_PROVIDER as 'mock' | 'openai' | 'anthropic' | undefined) ??
-    'mock';
-  if (kind !== 'mock' && kind !== 'openai' && kind !== 'anthropic') {
-    throw new FoundryError('FOUNDRY_PROVIDER must be mock, openai, or anthropic', 'usage');
-  }
-  if (kind === 'mock') return new MockProvider();
-  if (kind === 'openai') {
-    const apiKey = env.OPENAI_API_KEY ?? '';
-    if (!apiKey) throw new FoundryError('OPENAI_API_KEY is not set', 'missing_api_key');
-    return createProvider({
-      kind: 'openai',
-      apiKey,
-      model: args.model ?? env.OPENAI_MODEL ?? 'gpt-4o-mini',
-      baseUrl: args.baseUrl ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-      allowLoopback: true,
-    });
-  }
-  const apiKey = env.ANTHROPIC_API_KEY ?? '';
-  if (!apiKey) throw new FoundryError('ANTHROPIC_API_KEY is not set', 'missing_api_key');
-  return createProvider({
-    kind: 'anthropic',
-    apiKey,
-    model: args.model ?? env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-5',
-    ...(args.baseUrl || env.ANTHROPIC_BASE_URL
-      ? { baseUrl: args.baseUrl ?? env.ANTHROPIC_BASE_URL }
-      : {}),
-  });
 }
 
 function createCommandRunner(): CommandRunner {
@@ -260,6 +293,9 @@ function publicSummary(
     workspace: paths.workspace,
     patch: paths.patch,
     report: paths.report,
+    repairs: state.repairCount,
+    handoff: state.handoff ?? null,
+    out: paths.patch.replace(/\/patch\.diff$/, '') || '.',
   };
 }
 
@@ -278,8 +314,15 @@ function formatSummary(summary: Record<string, unknown>): string {
       lines.push(`  ${String(gate.detail).split('\n')[0]}`);
   }
   if (summary.error) lines.push(`error ${String(summary.error)}`);
+  if (isRecord(summary.handoff) && summary.handoff.reason) {
+    lines.push(`handoff ${String(summary.handoff.reason)}`);
+  }
   if (summary.workspace) lines.push(`workspace ${String(summary.workspace)}`);
-  lines.push(`patch ${String(summary.patch)}`, `report ${String(summary.report)}`, '');
+  lines.push(`patch ${String(summary.patch)}`, `report ${String(summary.report)}`);
+  if (summary.status === 'succeeded' && summary.out) {
+    lines.push(`next foundry pr --out ${String(summary.out)}`);
+  }
+  lines.push('');
   return `${lines.join('\n')}\n`;
 }
 

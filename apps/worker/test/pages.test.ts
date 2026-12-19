@@ -44,7 +44,10 @@ function state(): RunState {
       paceMs: 0,
       dryRun: false,
       localCommands: ['node --test'],
+      maxRepairs: 2,
     },
+    repairCount: 0,
+    repairs: [],
   };
 }
 
@@ -64,6 +67,7 @@ describe('pages', () => {
     expect(hostile).not.toContain('<textarea');
     expect(hostile).not.toContain('with the run link');
     expect(hostile).toContain('does not run test commands or open a PR');
+    expect(hostile).toContain('rejected');
     const home = renderHome({ runs: null, error: attack });
     expect(home).not.toContain('<script>alert');
     expect(home).toContain('does not run test commands or open a PR');
@@ -81,6 +85,8 @@ describe('pages', () => {
 
   it('keeps the sample spec on the demo form', () => {
     expect(renderDemo(null)).toContain(SAMPLE_SPEC.slice(0, 20));
+    expect(renderDemo(null)).toContain('FIXME(foundry)');
+    expect(renderDemo(null)).not.toContain('<textarea');
   });
 });
 

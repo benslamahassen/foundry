@@ -2,7 +2,25 @@ export { splitCommand } from './command.js';
 export { resolveConfig, type GateSpec, type ResolvedConfig } from './config.js';
 export { generateChanges, resolveInside } from './codegen.js';
 export { assertDag, assertSchedulable, dependsTransitively, readyTaskIds } from './dag.js';
-export { isFixtureSpec, normalizeSpecText, SAMPLE_SPEC } from './demo.js';
+export {
+  fixtureIdFor,
+  isFixtureSpec,
+  normalizeSpecText,
+  publicFixtureSpec,
+  PUBLIC_FIXTURES,
+  REJECTED_SPEC,
+  SAMPLE_SPEC,
+  type FixtureId,
+} from './demo.js';
+export {
+  BUILTIN_PROVIDERS,
+  assertProviderId,
+  builtinProvider,
+  firstEnv,
+  type ProviderKind,
+  type ProviderPreset,
+} from './catalog.js';
+export { draftRepairTask, repairConflict, repairScopes } from './repair.js';
 export { FoundryError, errorMessage, isFoundryError } from './errors.js';
 export {
   createInitialState,
@@ -11,8 +29,10 @@ export {
   type CommandResult,
   type CommandRunner,
   type GateResult,
+  type Handoff,
   type Host,
   type LogEntry,
+  type RepairAttempt,
   type RunState,
   type RunStatus,
   type TaskState,
